@@ -1,0 +1,417 @@
+# RepoAtlas — Database Design
+
+**Engine:** SQLite (verified on this machine: **3.50.4**, FTS5 ✅, recursive CTEs ✅)
+**File:** `data/atlas.db` (git-ignored) + `data/atlas.db-wal`, `-shm`
+**Access layer:** plain `sqlite3` with hand-written SQL and numbered migration files. **No ORM.**
+
+---
+
+## 1. Why this shape
+
+Three questions drive the schema:
+
+1. *What is in this repository?* → `files`, `symbols`
+2. *What depends on what?* → `edges` (the single source of truth for the graph)
+3. *What text do I need to answer a question?* → `code_chunks` + FTS5
+
+Everything else (`repos`, `index_runs`, `settings`, chat) is bookkeeping around those three.
+
+**NetworkX is not stored.** The graph is rebuilt from `edges` on demand. One source of truth means
+the database and the visualization can never disagree (ADR-5).
+
+---
+
+## 2. Connection settings
+
+Applied once per connection:
+
+```sql
+PRAGMA journal_mode = WAL;        -- concurrent reads while indexing writes
+PRAGMA foreign_keys = ON;         -- SQLite defaults to OFF; must be per-connection
+PRAGMA synchronous = NORMAL;      -- safe with WAL, much faster
+PRAGMA busy_timeout = 5000;
+PRAGMA temp_store = MEMORY;
+PRAGMA cache_size = -20000;       -- ~20 MB, appropriate for 8 GB RAM
+```
+
+Write policy: one writer at a time (`threading.Lock`), statement batches of ~200 rows per commit.
+Reads use short-lived connections or a read-only connection (`file:...?mode=ro`).
+
+---
+
+## 3. Schema (migration `0001_init.sql`)
+
+### 3.1 Bookkeeping
+
+```sql
+CREATE TABLE schema_migrations (
+    version     INTEGER PRIMARY KEY,
+    name        TEXT    NOT NULL,
+    applied_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE repos (
+    id                INTEGER PRIMARY KEY,
+    name              TEXT    NOT NULL,
+    root_path         TEXT    NOT NULL UNIQUE,      -- normalized absolute path
+    is_git            INTEGER NOT NULL DEFAULT 0,
+    git_branch        TEXT,
+    default_ignore    INTEGER NOT NULL DEFAULT 1,
+    index_generation  INTEGER NOT NULL DEFAULT 0,   -- bumped on every successful run
+    status            TEXT    NOT NULL DEFAULT 'new'
+                      CHECK (status IN ('new','indexing','ready','error')),
+    last_indexed_at   TEXT,
+    created_at        TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+```
+
+### 3.2 Files
+
+```sql
+CREATE TABLE files (
+    id            INTEGER PRIMARY KEY,
+    repo_id       INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    rel_path      TEXT    NOT NULL,                  -- always POSIX-style, repo-relative
+    dir_path      TEXT    NOT NULL DEFAULT '',       -- parent, '' for root
+    name          TEXT    NOT NULL,
+    ext           TEXT    NOT NULL DEFAULT '',
+    language      TEXT,                              -- 'javascript' | 'typescript' | 'tsx' | 'python' | NULL
+    size_bytes    INTEGER NOT NULL DEFAULT 0,
+    mtime_ns      INTEGER NOT NULL DEFAULT 0,
+    content_hash  TEXT,                              -- sha256 hex; NULL when unreadable
+    line_count    INTEGER NOT NULL DEFAULT 0,
+    parse_status  TEXT    NOT NULL DEFAULT 'pending'
+                  CHECK (parse_status IN ('pending','ok','partial','failed','skipped')),
+    parse_error   TEXT,
+    is_binary     INTEGER NOT NULL DEFAULT 0,
+    is_generated  INTEGER NOT NULL DEFAULT 0,
+    indexed_at    TEXT,
+    index_run_id  INTEGER REFERENCES index_runs(id) ON DELETE SET NULL,
+    UNIQUE (repo_id, rel_path)
+);
+
+CREATE INDEX idx_files_dir        ON files (repo_id, dir_path);
+CREATE INDEX idx_files_language   ON files (repo_id, language);
+CREATE INDEX idx_files_hash       ON files (repo_id, content_hash);
+CREATE INDEX idx_files_status     ON files (repo_id, parse_status);
+```
+
+`rel_path` is stored POSIX-style (`src/lib/a.ts`) regardless of OS. Windows separators are converted
+at the filesystem boundary only. This keeps equality checks, URL routes and graph identifiers stable.
+
+### 3.3 Symbols
+
+```sql
+CREATE TABLE symbols (
+    id            INTEGER PRIMARY KEY,
+    repo_id       INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    file_id       INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    parent_symbol_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
+    name          TEXT    NOT NULL,
+    qualname      TEXT    NOT NULL,                  -- 'Class.method'
+    kind          TEXT    NOT NULL
+                  CHECK (kind IN ('function','method','class','interface','type_alias',
+                                  'enum','variable','module','decorator')),
+    start_line    INTEGER NOT NULL,
+    start_col     INTEGER NOT NULL,
+    end_line      INTEGER NOT NULL,
+    end_col       INTEGER NOT NULL,
+    signature     TEXT,                              -- first line(s), truncated
+    is_exported   INTEGER NOT NULL DEFAULT 0,
+    doc           TEXT,                              -- docstring / leading comment, truncated
+    UNIQUE (file_id, qualname, start_line)
+);
+
+CREATE INDEX idx_symbols_file   ON symbols (file_id, start_line);
+CREATE INDEX idx_symbols_name   ON symbols (repo_id, name);
+CREATE INDEX idx_symbols_qual   ON symbols (repo_id, qualname);
+```
+
+Line/column values are **1-based** and column values are **UTF-8 byte offsets converted to character
+offsets** at extraction time, so the UI can map them onto rendered text.
+
+### 3.4 Edges — the graph
+
+```sql
+CREATE TABLE edges (
+    id              INTEGER PRIMARY KEY,
+    repo_id         INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    src_file_id     INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    src_symbol_id   INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
+    dst_file_id     INTEGER REFERENCES files(id) ON DELETE CASCADE,   -- NULL when unresolved/external
+    dst_symbol_id   INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
+
+    kind            TEXT    NOT NULL
+                    CHECK (kind IN ('imports','re_exports','imports_symbol','extends',
+                                    'implements','calls','references')),
+    target_specifier TEXT   NOT NULL,        -- raw text: '../lib/x', 'react', 'pkg.mod'
+    target_kind     TEXT    NOT NULL DEFAULT 'file'
+                    CHECK (target_kind IN ('file','package','unresolved')),
+
+    confidence      TEXT    NOT NULL
+                    CHECK (confidence IN ('verified','estimated')),
+    resolution      TEXT    NOT NULL
+                    CHECK (resolution IN ('relative','tsconfig_paths','baseurl','index_file',
+                                          'package_entry','python_module','same_file',
+                                          'name_match','dynamic','unknown')),
+    reason          TEXT,                    -- human-readable, shown in the UI
+
+    line            INTEGER NOT NULL,
+    col             INTEGER NOT NULL,
+    created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE INDEX idx_edges_src    ON edges (repo_id, src_file_id, kind);
+CREATE INDEX idx_edges_dst    ON edges (repo_id, dst_file_id, kind);   -- impact analysis
+CREATE INDEX idx_edges_target ON edges (repo_id, target_kind);
+CREATE INDEX idx_edges_conf   ON edges (repo_id, confidence);
+```
+
+**Confidence contract** (enforced by convention in the resolver, asserted in tests):
+
+| `resolution` | Default `confidence` |
+| --- | --- |
+| `relative`, `same_file` | verified |
+| `python_module` (resolves to an indexed file) | verified |
+| `tsconfig_paths`, `baseurl`, `index_file`, `package_entry` | estimated (unless followed to a single concrete file) |
+| `name_match`, `dynamic` | estimated |
+| `unknown` | edge is **not written**; file is marked unresolved instead |
+
+Every `estimated` row must have a non-null `reason`.
+
+### 3.5 Code chunks + FTS5
+
+```sql
+CREATE TABLE code_chunks (
+    id            INTEGER PRIMARY KEY,
+    repo_id       INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    file_id       INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    symbol_id     INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
+    start_line    INTEGER NOT NULL,
+    end_line      INTEGER NOT NULL,
+    text          TEXT    NOT NULL,
+    token_estimate INTEGER NOT NULL DEFAULT 0,
+    chunk_hash    TEXT    NOT NULL
+);
+
+CREATE INDEX idx_chunks_file ON code_chunks (file_id, start_line);
+CREATE INDEX idx_chunks_repo ON code_chunks (repo_id);
+
+CREATE VIRTUAL TABLE code_chunks_fts USING fts5(
+    text,
+    content='code_chunks',
+    content_rowid='id',
+    tokenize="unicode61 remove_diacritics 2"
+);
+
+CREATE TRIGGER chunks_ai AFTER INSERT ON code_chunks BEGIN
+    INSERT INTO code_chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
+
+CREATE TRIGGER chunks_ad AFTER DELETE ON code_chunks BEGIN
+    INSERT INTO code_chunks_fts(code_chunks_fts, rowid, text)
+    VALUES ('delete', old.id, old.text);
+END;
+
+CREATE TRIGGER chunks_au AFTER UPDATE ON code_chunks BEGIN
+    INSERT INTO code_chunks_fts(code_chunks_fts, rowid, text)
+    VALUES ('delete', old.id, old.text);
+    INSERT INTO code_chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
+```
+
+Chunking: one chunk per top-level symbol (functions/classes), plus a file-header chunk for imports
+and module-level statements. Chunks are capped at ~120 lines / ~1,500 tokens.
+**Secret-shaped content is excluded before insert** (see [SECURITY.md](SECURITY.md)).
+
+### 3.6 Index runs
+
+```sql
+CREATE TABLE index_runs (
+    id             INTEGER PRIMARY KEY,
+    repo_id        INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    status         TEXT    NOT NULL DEFAULT 'queued'
+                   CHECK (status IN ('queued','running','completed','failed','cancelled')),
+    trigger        TEXT    NOT NULL DEFAULT 'manual'
+                   CHECK (trigger IN ('manual','startup','incremental')),
+    started_at     TEXT,
+    finished_at    TEXT,
+    files_seen     INTEGER NOT NULL DEFAULT 0,
+    files_indexed  INTEGER NOT NULL DEFAULT 0,
+    files_unchanged INTEGER NOT NULL DEFAULT 0,
+    files_skipped  INTEGER NOT NULL DEFAULT 0,
+    files_failed   INTEGER NOT NULL DEFAULT 0,
+    error_message  TEXT
+);
+
+CREATE INDEX idx_runs_repo ON index_runs (repo_id, started_at DESC);
+```
+
+### 3.7 AI conversations (non-secret)
+
+```sql
+CREATE TABLE conversations (
+    id         INTEGER PRIMARY KEY,
+    repo_id    INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    title      TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE messages (
+    id              INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    role            TEXT NOT NULL CHECK (role IN ('user','assistant','system')),
+    content         TEXT NOT NULL,
+    citations_json  TEXT,          -- [{path,start_line,end_line,symbol}]
+    provider        TEXT,
+    model           TEXT,
+    created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE INDEX idx_messages_conv ON messages (conversation_id, id);
+```
+
+### 3.8 Settings (non-secret only)
+
+```sql
+CREATE TABLE settings (
+    key        TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+```
+
+**Never store API keys here.** Keys live in an environment variable or the OS credential store;
+the settings row holds only provider name, base URL, model id, `enabled` flag and `consent_given_at`.
+
+---
+
+## 4. Key queries
+
+### 4.1 Lazily loaded directory tree
+
+```sql
+SELECT id, name, rel_path, ext, language, size_bytes, parse_status,
+       EXISTS (SELECT 1 FROM files c WHERE c.repo_id = f.repo_id AND c.dir_path = f.rel_path) AS has_children
+FROM files f
+WHERE repo_id = ? AND dir_path = ?
+ORDER BY has_children DESC, name;
+```
+
+### 4.2 File with symbols
+
+```sql
+SELECT * FROM symbols WHERE file_id = ? ORDER BY start_line;
+```
+
+### 4.3 Direct inbound dependents (impact, depth 1)
+
+```sql
+SELECT DISTINCT
+       e.src_file_id,
+       f.rel_path       AS dependent,
+       e.kind,
+       e.confidence,
+       e.resolution,
+       e.reason,
+       e.line
+FROM edges e
+JOIN files f ON f.id = e.src_file_id
+WHERE e.repo_id = ?
+  AND e.dst_file_id = ?
+  AND e.kind IN ('imports','re_exports','imports_symbol')
+ORDER BY e.confidence DESC, dependent;
+```
+
+### 4.4 Transitive inbound dependents (depth-bounded)
+
+```sql
+WITH RECURSIVE impact(file_id, depth, path) AS (
+    SELECT ?, 0, ''
+    UNION ALL
+    SELECT e.src_file_id, i.depth + 1, i.path || ',' || e.src_file_id
+    FROM edges e
+    JOIN impact i ON e.dst_file_id = i.file_id
+    WHERE e.repo_id = ?
+      AND i.depth < ?               -- hard cap, e.g. 5
+      AND instr(i.path, ',' || e.src_file_id || ',') = 0   -- cycle guard
+)
+SELECT i.file_id, MIN(i.depth) AS distance,
+       f.rel_path,
+       MAX(CASE WHEN e.confidence = 'estimated' THEN 1 ELSE 0 END) AS has_estimate
+FROM impact i
+JOIN files f ON f.id = i.file_id
+LEFT JOIN edges e ON e.repo_id = ? AND e.src_file_id = i.file_id
+WHERE i.depth > 0
+GROUP BY i.file_id
+ORDER BY distance, rel_path;
+```
+
+The path-based cycle guard avoids revisiting nodes without a separate visited table.
+Aggregate UI counts **must** split verified vs estimated.
+
+### 4.5 Full-text code search
+
+```sql
+SELECT c.file_id, f.rel_path, c.start_line, c.end_line,
+       snippet(code_chunks_fts, 0, '[', ']', '…', 12) AS preview,
+       bm25(code_chunks_fts) AS score
+FROM code_chunks_fts
+JOIN code_chunks c ON c.id = code_chunks_fts.rowid
+JOIN files f       ON f.id = c.file_id
+WHERE code_chunks_fts MATCH ?
+  AND c.repo_id = ?
+ORDER BY score
+LIMIT 20;
+```
+
+Query strings are escaped as FTS5 phrases (`"..."`) to prevent syntax errors from user input.
+
+### 4.6 Graph payload (filtered, compact)
+
+```sql
+SELECT id, rel_path, language FROM files WHERE repo_id = ? AND language IS NOT NULL;
+
+SELECT src_file_id, dst_file_id, kind, confidence
+FROM edges
+WHERE repo_id = ? AND dst_file_id IS NOT NULL
+  AND (? IS NULL OR confidence = ?);
+```
+
+---
+
+## 5. Migrations
+
+- Files live in `apps/api/app/db/migrations/NNNN_name.sql`, applied in order inside a transaction.
+- `schema_migrations` records each applied version; startup applies pending migrations and fails loudly
+  rather than running with a mismatched schema.
+- Destructive changes are forbidden in a migration; add columns/tables, backfill, then drop in a
+  later numbered migration.
+- Because the DB is derived data, `data/atlas.db` can always be deleted and rebuilt. This is the
+  documented escape hatch and must stay true.
+
+---
+
+## 6. Data lifecycle
+
+| Event | Behaviour |
+| --- | --- |
+| Repo deleted | `ON DELETE CASCADE` removes files → symbols/edges/chunks (triggers keep FTS in sync) |
+| File deleted from disk | row marked `parse_status='skipped'` in the run, then removed in cleanup; FTS triggers fire |
+| File changed | content hash differs → symbols, edges, chunks replaced for that file only |
+| File unchanged | hash equal → skipped, `files_unchanged++` |
+| Re-index failed | previous snapshot retained; `repos.status='error'`; run row records the message |
+| DB corruption | delete `data/atlas.db*`, re-index |
+
+---
+
+## 7. Size expectations (8 GB machine, MVP)
+
+| Repo size | files | symbols | edges | DB estimate |
+| --- | --- | --- | --- | --- |
+| Small library | 200 | ~1,500 | ~1,000 | < 10 MB |
+| Typical app | 2,000 | ~15,000 | ~10,000 | 40–90 MB |
+| Large monorepo | 20,000 | ~150,000 | ~120,000 | 400 MB–1 GB |
+
+At the large end, FTS content dominates. Mitigations already designed in: file size cap, chunk cap,
+ignore lists, and the ability to drop `code_chunks` for a repo while keeping the graph.

@@ -1,0 +1,24 @@
+{
+  "name": "repo-atlas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RepoAtlas — visual, local-first codebase intelligence",
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @repo-atlas/web",
+    "build": "npm run build --workspace @repo-atlas/web",
+    "start": "npm run start --workspace @repo-atlas/web",
+    "lint": "npm run lint --workspace @repo-atlas/web",
+    "typecheck": "npm run typecheck --workspace @repo-atlas/web",
+    "test": "npm run test --workspace @repo-atlas/web",
+    "test:backend": "cd apps/api && python -m pytest"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "devDependencies": {
+    "jsdom": "29.1.1"
+  }
+}

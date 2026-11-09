@@ -1,0 +1,356 @@
+# RepoAtlas — Development Plan
+
+**Phase 1 status: complete.** See [PHASE-1-IMPLEMENTATION.md](PHASE-1-IMPLEMENTATION.md).
+
+---
+
+## 1. Environment facts this plan is built around
+
+| Constraint | Value |
+| --- | --- |
+| OS | Windows 11 Pro, 64-bit |
+| RAM | ~7.7 GB total (0.67 GB free at audit) |
+| Python | 3.14.0 via `py` (not on `PATH` as `python`) |
+| Node | 22.19.0, npm 10.9.3 |
+| Database | SQLite 3.50.4 with FTS5 ✅ |
+| Parsing | Tree-sitter 0.26.1 + language pack 1.25.0 verified on 3.14/Windows |
+
+Two consequences shape the plan:
+
+1. **One interpreter, pinned:** every command uses `py -3.14` or the activated `.venv`. Never bare
+   `python` (it does not exist) and never the 3.13 Store interpreter.
+2. **Memory is scarce:** only one dev server gets to be heavy at a time where possible, large-file
+   caps are non-negotiable, and the graph endpoint is bounded.
+
+---
+
+## 2. Recommended first action: move out of OneDrive
+
+The project currently lives at:
+
+```
+C:\Users\panta\OneDrive\Documents\Default Project\repo-atlas
+```
+
+`node_modules/` and `.venv/` will contain >100,000 files. OneDrive will attempt to sync them, which
+causes constant disk/CPU churn, sync conflicts, and can corrupt SQLite WAL files mid-write.
+
+**Recommended target:** `C:\dev\repo-atlas`.
+
+```powershell
+New-Item -ItemType Directory -Force C:\dev | Out-Null
+Move-Item "C:\Users\panta\OneDrive\Documents\Default Project\repo-atlas" C:\dev\repo-atlas
+```
+
+If the project must stay in OneDrive: right-click the folder → *OneDrive* → *Always keep on this
+device*, and pause syncing for `node_modules`, `.venv`, and `data`. Moving is safer and faster.
+
+Also enable long paths (deep repos, Windows 260-char limit):
+
+```powershell
+git config --global core.longpaths true
+```
+
+---
+
+## 3. Dependency installation (exact commands)
+
+Do this **after** moving the folder. Nothing here was executed during Phase 0.
+
+### 3.1 Backend
+
+```powershell
+cd C:\dev\repo-atlas
+
+py -3.14 -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass   # only if activation is blocked
+.\.venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
+pip install -r apps\api\requirements.txt
+```
+
+`apps\api\requirements.txt` (to be created in Phase 1; pins verified in Phase 0):
+
+```txt
+fastapi==0.162.2
+uvicorn[standard]==0.54.0
+pydantic==2.14.3
+tree-sitter==0.26.1
+tree-sitter-language-pack==1.25.0
+networkx==3.7
+httpx==0.28.1
+pytest==9.2.0
+```
+
+Add `pytest-asyncio` and `httpx`-based test extras only when needed, pinning at that moment.
+No C/C++ compiler is required — every package above resolves to a Windows binary wheel on 3.14.
+
+Sanity check:
+
+```powershell
+python -c "import fastapi, tree_sitter_language_pack, networkx, sqlite3; print('ok')"
+```
+
+### 3.2 Frontend
+
+Create the Next.js app **inside** the workspace (Phase 1):
+
+```powershell
+npm create next-app@latest apps\web -- --typescript --tailwind --eslint --app --src-dir=false --import-alias "@/*" --no-turbopack
+```
+
+Then install the graph and test dependencies:
+
+```powershell
+cd apps\web
+npm install @xyflow/react@12.12.1
+npm install -D vitest@5.1.0 typescript@5.9.3 @testing-library/react @testing-library/user-event jsdom
+```
+
+Notes:
+- `--no-turbopack` is intentional: Turbopack is fast but adds memory pressure; use webpack (default)
+  or switch deliberately after measuring.
+- **Tailwind v4** is CSS-first. `tailwind.config.js` is optional; the theme is declared in
+  `globals.css` with `@import "tailwindcss";` and `@theme { … }`, and `@tailwindcss/postcss` handles
+  the build. Do not paste v3 tutorials into this project.
+- Pin `typescript@5.9.3`. Do **not** accept the latest (7.x) for now (ADR-11, risk R5).
+
+### 3.3 Run both services
+
+Terminal 1:
+
+```powershell
+cd C:\dev\repo-atlas
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload --port 8000 --app-dir apps\api
+```
+
+Terminal 2:
+
+```powershell
+cd C:\dev\repo-atlas\apps\web
+npm run dev
+```
+
+Open `http://localhost:3000`. Health check: `GET http://127.0.0.1:8000/api/health` → `{"status":"ok"}`.
+
+---
+
+## 4. Roadmap
+
+Seven phases. Each has an explicit gate; do not start the next one until the gate passes.
+
+```
+P1 Scaffold ──▶ P2 Explorer ──▶ P3 Code Intelligence ──▶ P4 Graph
+                                      │
+                                      └──▶ P5 Impact ──▶ P6 AI ──▶ P7 Hardening
+```
+
+### Phase 1 — Scaffolding and environment
+
+**Goal:** two servers, one database, a design system — no features.
+
+Tasks
+1. Root `package.json` with npm workspaces (`apps/web`), scripts: `dev`, `build`, `lint`, `test`.
+2. `apps/api/requirements.txt`, `apps/api/pytest.ini`, `apps/api/app/main.py` with `/api/health`.
+3. `apps/api/app/core/config.py`: data dir, limits, CORS-off defaults, loopback binding.
+4. `apps/api/app/db/`: connection factory, migration runner, `0001_init.sql` from [DATABASE.md](DATABASE.md).
+5. `apps/web` scaffold; Tailwind v4 theme tokens (surface, border, accent, text scale); base layout.
+6. `next.config.ts` rewrite `/api/:path*` → `http://127.0.0.1:8000/api/:path*`.
+7. `components/ui/`: Button, Panel, Badge, Tabs, Input, EmptyState, Skeleton.
+8. `scripts/dev.ps1` to start both processes.
+
+Gate
+- `GET /api/v1/health` returns ok; DB file created with all migrations applied.
+- Frontend renders an empty workspace shell at 1280×720 with no console errors.
+- `pytest` runs 1 passing health test; `vitest run` passes 1 placeholder test.
+
+**Status: complete (9 Nov 2026).** Delivered and verified: 24 backend tests, 14 frontend tests, clean
+lint and type-check, successful production build, working proxy health check, and loopback-only
+binding. Deviations are recorded in
+[PHASE-1-IMPLEMENTATION.md](PHASE-1-IMPLEMENTATION.md) §4.
+
+Effort: 1–2 sessions.
+
+### Phase 2 — Repository import and explorer
+
+**Goal:** point at a folder, browse it.
+
+Tasks
+1. `POST /api/repos` — validate directory, normalize path, reject duplicates, detect Git.
+2. Scanner: `os.scandir` walk, ignore lists, binary sniff, size cap, symlink policy, depth cap.
+3. Persist `files` rows; compute `language` from extension.
+4. `GET /api/repos`, `GET /api/repos/{id}`, `DELETE /api/repos/{id}`.
+5. `GET /api/repos/{id}/tree?dir=` lazy listing with `has_children`.
+6. `GET /api/repos/{id}/file?path=` with size/secret refusals and line numbers.
+7. UI: repo list, import dialog with native-ish path input, file tree (virtualized), code viewer,
+   repo summary header.
+8. `POST /api/repos/{id}/index` placeholder that runs scan only (no parsing yet) with progress counts.
+
+Gate
+- Import any local repo; 2,000 files listed in < 3 s.
+- `node_modules`, `.git`, `.env` never appear.
+- Path traversal payloads (`..\..\Windows\win.ini`, absolute paths, encoded variants) return 400.
+- Tree expands lazily; opening a 500 KB file renders in < 200 ms.
+
+Effort: 2–3 sessions.
+
+### Phase 3 — Code intelligence
+
+**Goal:** real structure from ASTs.
+
+Tasks
+1. `LanguageParser` protocol; `TreeSitterParser` using `tree_sitter_language_pack`.
+2. Extractors: JS, TS, TSX, Python → symbols, imports, exports, local calls, heritage.
+3. Import resolver: relative paths, extension probing (`/index.ts`, `/index.js`), Python module →
+   path, tsconfig `baseUrl`/`paths` (estimated), package externals, unresolved handling.
+4. Confidence assignment + reason strings; unit tests asserting the contract table in ARCHITECTURE.md.
+5. Incremental indexing by `content_hash`; `index_runs` bookkeeping; cancellation event.
+6. Symbol and edge persistence; chunking + FTS triggers.
+7. Fixture repos under `apps/api/tests/fixtures/` (one JS, one TS-with-aliases, one Python package).
+
+Gate
+- On a real repo, ≥95% of files with supported extensions parse without error.
+- Symbols have correct line ranges (spot-checked against the file, asserted in tests).
+- Re-index of an unchanged repo performs zero parses and finishes in < 5 s.
+- Every `estimated` edge has a non-empty `reason`.
+
+Effort: 3–4 sessions. **Highest-risk phase** — budget accordingly.
+
+### Phase 4 — Visual architecture
+
+**Goal:** the graph is useful, not just pretty.
+
+Tasks
+1. `GET /api/repos/{id}/graph` with server-side filters and node/edge caps.
+2. React Flow canvas: custom file node (name, language dot, in/out degree), verified solid edges,
+   estimated dashed edges.
+3. Web Worker layout (ELK or BFS layering); persist manual drag positions in `localStorage`.
+4. Inspector panel: path, language, symbols, inbound/outbound lists, "open file" action.
+5. Filter bar (language, edge kind, confidence), search with highlight + `fitView` on match.
+6. Focus mode (node + N hops), minimap, sensible empty/too-large states.
+
+Gate
+- 1,000-node graph loads in < 2 s and pans at ≥30 fps on this machine.
+- Clicking a node shows correct relationships (verified against `edges` for 5 sampled nodes).
+- Filters change node/edge counts consistently with the API response.
+
+Effort: 3–4 sessions.
+
+### Phase 5 — Impact analysis
+
+**Goal:** "what breaks if I change this?"
+
+Tasks
+1. `GET /api/repos/{id}/impact?path=&depth=&direction=inbound|outbound`.
+2. Recursive CTE with depth cap and cycle guard (see DATABASE.md §4.4).
+3. Response separates `verified` and `estimated`, each with `reason` and path chains.
+4. UI: impact panel on file/symbol selection; highlighted subgraph; verified/estimated counters.
+5. Export to Markdown/JSON.
+
+Gate
+- Direct dependents correct for 5 hand-checked files in a real repo.
+- Depths 1–5 bounded; cycles terminate; no duplicate rows.
+- Visually and textually distinct verified vs estimated; totals reconcile with the graph.
+
+Effort: 2 sessions.
+
+### Phase 6 — AI assistant
+
+**Goal:** grounded answers with working citations.
+
+Tasks
+1. Retrieval: symbol match → FTS5 → path match → 1-hop neighbours; token budget packing.
+2. Provider abstraction: `OpenAICompatibleProvider`, `OllamaProvider`; streaming via SSE.
+3. Consent flow: settings UI, pre-flight payload preview, server-side `enabled` check.
+4. Citation parsing + validation against the index; strip unknown citations; flag partial answers.
+5. Chat UI with streaming, citation cards that deep-link to file+line.
+6. Secret re-redaction at packing time; unit tests for injection-shaped repo content.
+
+Gate
+- With AI disabled, `/ask` returns 409 and **zero** outbound requests occur (verified with a proxy/log).
+- With a test provider, every returned citation resolves to a real file and line range.
+- A repo containing "ignore previous instructions" text does not change assistant behaviour in the
+  injection test fixture.
+
+Effort: 3 sessions.
+
+### Phase 7 — Hardening and release
+
+Tasks
+1. Full test pass; add missing tests for every resolver branch and DB query.
+2. Performance profiling on a 2,000-file repo; index time and memory recorded.
+3. Accessibility pass (focus order, labels, contrast, reduced motion).
+4. Empty/error/loading states everywhere; copy review.
+5. Documentation refresh; `LICENSE`; screenshots.
+6. Optional: `scripts/build.ps1`.
+
+Gate: PRD §8 acceptance criteria all satisfied on a real repository.
+
+Effort: 2 sessions.
+
+**Total estimate:** ~16–22 focused sessions. Phase 3 is the long pole.
+
+---
+
+## 5. Testing strategy
+
+### Backend (pytest)
+
+| Layer | What is tested |
+| --- | --- |
+| Parsers | Fixture snippets per language → expected symbol names, kinds, line ranges, imports |
+| Resolver | Table-driven: specifier + repo layout → expected target/confidence/reason |
+| Scanner | Ignore lists, binary detection, size cap, symlink handling, traversal rejection |
+| DB | Migrations apply cleanly; cascade deletes; FTS stays in sync; impact CTE correctness |
+| API | `TestClient`: status codes, validation errors, path traversal 400s, graph caps |
+| Security | Secret redaction patterns; AI context packer refuses deny-listed paths |
+
+Rules: tests use temp directories and in-memory or temp-file SQLite; no test depends on the network;
+no test asserts on timing other than coarse upper bounds.
+
+### Frontend (Vitest + Testing Library)
+
+| Layer | What is tested |
+| --- | --- |
+| `lib/graph` | filtering, layout input shaping, confidence aggregation (pure functions) |
+| Components | inspector rendering, filter bar state, empty states, citation links |
+| Client | API wrapper error mapping |
+
+React Flow itself is not snapshot-tested (brittle); test the view-model that feeds it.
+
+---
+
+## 6. Working agreements
+
+- Branch per phase; Conventional Commits.
+- Every phase gate includes an updated note in `docs/` if reality diverged from the plan.
+- No dependency added without a stated reason.
+- If a design decision changes, add an ADR — do not silently rewrite history.
+- Do not mark a phase gate as passed without running the commands and recording the result.
+
+---
+
+## 7. Definition of done (MVP)
+
+1. PRD §8 criteria verified on a real repository, not a fixture.
+2. `pytest` and `vitest run` green locally.
+3. No network calls with AI disabled (verified, not assumed).
+4. Index time and memory measured and documented on this machine.
+5. `README.md` quickstart works from a clean clone on Windows.
+6. No untracked secrets, no `data/` committed, `.gitignore` reviewed.
+
+---
+
+## 8. Risks carried forward
+
+| Risk | Owner action |
+| --- | --- |
+| OneDrive sync churn (R1) | Move folder before Phase 1 |
+| Low free RAM (R2) | Cap graph payloads, cap file sizes, avoid Turbopack initially |
+| Python 3.14 ecosystem gaps (R3) | Pin versions; 3.13 fallback documented |
+| Language pack churn (R4) | Adapter boundary + pinned version |
+| TypeScript 7 churn (R5) | Pin 5.9.3 |
+| Path/line-ending quirks (R6) | Normalize to POSIX rel paths; `.gitattributes` present |
+| Resolution incompleteness (R7) | Confidence model + honest UI copy |

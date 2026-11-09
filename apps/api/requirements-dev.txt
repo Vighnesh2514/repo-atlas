@@ -1,0 +1,7 @@
+# RepoAtlas API — test/tooling dependencies
+# Install with: pip install -r requirements-dev.txt
+
+-r requirements.txt
+
+httpx2==2.16.0
+pytest==9.2.0

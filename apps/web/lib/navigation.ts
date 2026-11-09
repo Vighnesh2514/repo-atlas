@@ -1,0 +1,35 @@
+import type { IconName } from "@/components/ui/icons";
+
+export interface NavItem {
+  label: string;
+  href: string;
+  icon: IconName;
+}
+
+export const workspaceNavigation: readonly NavItem[] = [
+  { label: "Dashboard", href: "/", icon: "dashboard" },
+  { label: "Repositories", href: "/repositories", icon: "repositories" },
+  { label: "Code Explorer", href: "/explorer", icon: "code" },
+  { label: "Architecture Map", href: "/architecture", icon: "graph" },
+  { label: "AI Assistant", href: "/assistant", icon: "sparkles" },
+];
+
+export const systemNavigation: readonly NavItem[] = [
+  { label: "Settings", href: "/settings", icon: "settings" },
+];
+
+export const allNavigation: readonly NavItem[] = [
+  ...workspaceNavigation,
+  ...systemNavigation,
+];
+
+export function isActivePath(pathname: string, href: string): boolean {
+  if (href === "/") {
+    return pathname === "/";
+  }
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+export function getNavItem(pathname: string): NavItem | undefined {
+  return allNavigation.find((item) => isActivePath(pathname, item.href));
+}

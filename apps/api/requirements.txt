@@ -1,0 +1,13 @@
+# RepoAtlas API — runtime dependencies (Phase 1)
+#
+# Every pin below was verified during the Phase 0 audit to resolve to a
+# prebuilt win_amd64 wheel on Python 3.14 (docs/PHASE-0-AUDIT.md §4).
+# Adding a dependency requires a stated reason; the next planned additions are
+# tree-sitter==0.26.1 / tree-sitter-language-pack==1.25.0 in Phase 3.
+
+fastapi==0.162.2
+uvicorn[standard]==0.54.0
+pydantic==2.14.3
+
+# Loads the optional apps/api/.env file. Small, pure-Python, no native build.
+python-dotenv==1.2.4
