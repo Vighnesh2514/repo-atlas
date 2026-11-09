@@ -1,7 +1,7 @@
 "use client";
 
 import { Highlight, themes } from "prism-react-renderer";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
@@ -56,9 +56,18 @@ function prismLanguage(file: FileContent): string | null {
   }
 }
 
+const PARSE_BADGE: Record<string, { label: string; className: string }> = {
+  ok: { label: "Parsed", className: "border-ok/25 bg-ok/10 text-ok" },
+  partial: { label: "Partial parse", className: "border-warn/25 bg-warn/10 text-warn" },
+  failed: { label: "Parse failed", className: "border-danger/25 bg-danger/10 text-danger" },
+  skipped: { label: "Not parsed", className: "border-line bg-surface-raised text-ink-faint" },
+};
+
 interface CodeViewerProps {
   repoId: number;
   path: string;
+  focusLine?: number | null;
+  focusEndLine?: number | null;
 }
 
 type ViewerState =
@@ -66,9 +75,10 @@ type ViewerState =
   | { status: "ready"; file: FileContent }
   | { status: "error"; message: string };
 
-export function CodeViewer({ repoId, path }: CodeViewerProps) {
+export function CodeViewer({ repoId, path, focusLine, focusEndLine }: CodeViewerProps) {
   const [state, setState] = useState<ViewerState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!path) {
@@ -93,6 +103,20 @@ export function CodeViewer({ repoId, path }: CodeViewerProps) {
       cancelled = true;
     };
   }, [repoId, path, attempt]);
+
+  useEffect(() => {
+    if (!focusLine || state.status !== "ready") {
+      return;
+    }
+    const container = bodyRef.current;
+    if (!container) {
+      return;
+    }
+    const target = container.querySelector<HTMLElement>(`[data-line="${focusLine}"]`);
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "center" });
+    }
+  }, [focusLine, focusEndLine, state]);
 
   const retry = useCallback(() => {
     setState({ status: "loading" });
@@ -157,6 +181,13 @@ export function CodeViewer({ repoId, path }: CodeViewerProps) {
   const tooLargeToHighlight = normalized.length > MAX_HIGHLIGHT_CHARS;
   const language = tooLargeToHighlight ? null : prismLanguage(file);
   const lineCount = normalized === "" ? 0 : normalized.split("\n").length;
+  const badge = PARSE_BADGE[file.parse_status] ?? {
+    label: file.parse_status,
+    className: "border-line bg-surface-raised text-ink-faint",
+  };
+
+  const isFocused = (line: number) =>
+    focusLine != null && line >= focusLine && line <= (focusEndLine ?? focusLine);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -165,12 +196,19 @@ export function CodeViewer({ repoId, path }: CodeViewerProps) {
         <span className="min-w-0 truncate font-mono text-[11px] text-ink" title={file.path}>
           {file.path}
         </span>
-        <div className="ml-auto flex items-center gap-3 text-[10px] text-ink-faint">
+        <div className="ml-auto flex flex-wrap items-center gap-2 text-[10px] text-ink-faint">
           <span className="rounded border border-line px-1.5 py-0.5 uppercase tracking-wide">
             {file.language ?? file.extension.replace(".", "") ?? "text"}
           </span>
+          <span
+            className={cn("rounded border px-1.5 py-0.5 uppercase tracking-wide", badge.className)}
+            title={file.parse_error ?? undefined}
+          >
+            {badge.label}
+          </span>
           <span>{formatBytes(file.size_bytes)}</span>
           <span>{formatCount(lineCount)} lines</span>
+          {file.language ? <span>{formatCount(file.symbol_count)} symbols</span> : null}
           <span className="hidden sm:inline">Read-only</span>
         </div>
       </div>
@@ -181,17 +219,27 @@ export function CodeViewer({ repoId, path }: CodeViewerProps) {
         </p>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-auto bg-canvas/40">
+      <div ref={bodyRef} className="min-h-0 flex-1 overflow-auto bg-canvas/40">
         {language ? (
           <Highlight theme={themes.vsDark} code={normalized} language={language}>
             {({ tokens, getLineProps, getTokenProps }) => (
               <pre className="min-w-full font-mono text-[12.5px] leading-6">
                 {tokens.map((line, index) => {
                   const lineProps = getLineProps({ line });
+                  const lineNumber = index + 1;
                   return (
-                    <div key={index} {...lineProps} className={cn("flex", lineProps.className)}>
+                    <div
+                      key={index}
+                      {...lineProps}
+                      data-line={lineNumber}
+                      className={cn(
+                        "flex",
+                        lineProps.className,
+                        isFocused(lineNumber) && "bg-accent/10",
+                      )}
+                    >
                       <span className="sticky left-0 w-12 shrink-0 select-none border-r border-line/70 bg-surface pr-3 text-right text-[11px] text-ink-faint">
-                        {index + 1}
+                        {lineNumber}
                       </span>
                       <span className="whitespace-pre px-4">
                         {line.map((token, key) => (
@@ -206,14 +254,21 @@ export function CodeViewer({ repoId, path }: CodeViewerProps) {
           </Highlight>
         ) : (
           <pre className="min-w-full font-mono text-[12.5px] leading-6">
-            {normalized.split("\n").map((text, index) => (
-              <div key={index} className="flex">
-                <span className="sticky left-0 w-12 shrink-0 select-none border-r border-line/70 bg-surface pr-3 text-right text-[11px] text-ink-faint">
-                  {index + 1}
-                </span>
-                <span className="whitespace-pre px-4 text-ink-muted">{text || " "}</span>
-              </div>
-            ))}
+            {normalized.split("\n").map((text, index) => {
+              const lineNumber = index + 1;
+              return (
+                <div
+                  key={index}
+                  data-line={lineNumber}
+                  className={cn("flex", isFocused(lineNumber) && "bg-accent/10")}
+                >
+                  <span className="sticky left-0 w-12 shrink-0 select-none border-r border-line/70 bg-surface pr-3 text-right text-[11px] text-ink-faint">
+                    {lineNumber}
+                  </span>
+                  <span className="whitespace-pre px-4 text-ink-muted">{text || " "}</span>
+                </div>
+              );
+            })}
           </pre>
         )}
       </div>

@@ -1,6 +1,6 @@
 # RepoAtlas — Development Plan
 
-**Phase 2 status: complete.** See [PHASE-2-IMPLEMENTATION.md](PHASE-2-IMPLEMENTATION.md).
+**Phase 3 status: complete.** See [PHASE-3-IMPLEMENTATION.md](PHASE-3-IMPLEMENTATION.md).
 
 ---
 
@@ -221,6 +221,16 @@ Gate
 - Symbols have correct line ranges (spot-checked against the file, asserted in tests).
 - Re-index of an unchanged repo performs zero parses and finishes in < 5 s.
 - Every `estimated` edge has a non-empty `reason`.
+
+**Status: complete (10 Nov 2026).** Delivered: Tree-sitter adapters for Python, JavaScript,
+TypeScript and TSX; symbols with parameters/visibility/docstrings/parent links; import declarations
+and explicit resolution statuses; migration 0003; five new API endpoints; symbol outline, search and
+jump-to-line highlighting. Verified with **137 backend tests, 37 frontend tests**, a clean
+lint/type-check/build, and a real repository run (123 parsed files, 1,165 symbols, 668 imports,
+529 ms). Deviations: full re-parse instead of hash-incremental (the "zero parses" gate item is
+therefore **not met**), class heritage/local call edges deferred to Phase 4, FTS chunk population
+deferred to Phase 6, and no indexing-cancellation endpoint. Details in
+[PHASE-3-IMPLEMENTATION.md](PHASE-3-IMPLEMENTATION.md) §9.
 
 Effort: 3–4 sessions. **Highest-risk phase** — budget accordingly.
 

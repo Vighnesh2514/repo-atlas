@@ -1,4 +1,4 @@
-"""Migration 0002 must upgrade an existing Phase 1 database without data loss."""
+"""Additive migrations must upgrade an existing database without data loss."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from app.db.connection import apply_migrations, connect
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "app" / "db" / "migrations"
 
 
-def test_0002_upgrades_existing_database_in_place(tmp_path: Path) -> None:
+def test_additive_migrations_upgrade_existing_database_in_place(tmp_path: Path) -> None:
     stage = tmp_path / "stage"
     stage.mkdir()
     shutil.copy(MIGRATIONS_DIR / "0001_init.sql", stage / "0001_init.sql")
@@ -28,20 +28,26 @@ def test_0002_upgrades_existing_database_in_place(tmp_path: Path) -> None:
         )
         connection.commit()
 
-        assert apply_migrations(connection, MIGRATIONS_DIR) == [2]
+        assert apply_migrations(connection, MIGRATIONS_DIR) == [2, 3]
 
         repo = connection.execute(
-            "SELECT name, status, file_count, directory_count FROM repos WHERE id = 1"
+            """
+            SELECT name, status, file_count, directory_count, symbol_count,
+                   import_count, dependency_count
+            FROM repos WHERE id = 1
+            """
         ).fetchone()
         assert repo["name"] == "legacy"
         assert repo["status"] == "ready"
         assert repo["file_count"] == 0
+        assert repo["symbol_count"] == 0
 
         file_row = connection.execute(
-            "SELECT rel_path, skip_reason FROM files WHERE repo_id = 1"
+            "SELECT rel_path, skip_reason, symbol_count, import_count FROM files WHERE repo_id = 1"
         ).fetchone()
         assert file_row["rel_path"] == "old.ts"
         assert file_row["skip_reason"] is None
+        assert file_row["symbol_count"] == 0
 
         tables = {
             row[0]
@@ -49,7 +55,16 @@ def test_0002_upgrades_existing_database_in_place(tmp_path: Path) -> None:
         }
         assert "directories" in tables
 
+        symbol_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(symbols)")
+        }
+        assert {"visibility", "parameters_json", "language"} <= symbol_columns
+
+        edge_columns = {row[1] for row in connection.execute("PRAGMA table_info(edges)")}
+        assert {"status", "import_type", "imported_name", "alias", "is_type_only"} <= edge_columns
+
         versions = [
-            row[0] for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")
+            row[0]
+            for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")
         ]
-        assert versions == [1, 2]
+        assert versions == [1, 2, 3]

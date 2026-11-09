@@ -51,6 +51,9 @@ export function repositoryFixture(overrides: Record<string, unknown> = {}) {
     directory_count: 5,
     supported_file_count: 4,
     total_size_bytes: 2048,
+    symbol_count: 12,
+    import_count: 4,
+    dependency_count: 3,
     ...overrides,
   };
 }

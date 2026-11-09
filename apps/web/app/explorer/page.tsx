@@ -28,7 +28,7 @@ export default function ExplorerPage() {
       <PageHeader
         eyebrow="Workspace"
         title="Code Explorer"
-        description="Browse indexed folders, search file names and read source without leaving the machine."
+        description="Browse indexed folders, search files and symbols, and read source with an AST-derived outline."
       />
       <Suspense fallback={<ExplorerFallback />}>
         <ExplorerView />

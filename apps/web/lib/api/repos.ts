@@ -23,6 +23,9 @@ export interface RepositorySummary {
   directory_count: number;
   supported_file_count: number;
   total_size_bytes: number;
+  symbol_count: number;
+  import_count: number;
+  dependency_count: number;
 }
 
 export interface ScanRun {
@@ -39,6 +42,11 @@ export interface ScanRun {
   skipped_files: number;
   truncated: boolean;
   error_message: string | null;
+  files_parsed: number;
+  files_parse_failed: number;
+  symbols_extracted: number;
+  imports_extracted: number;
+  dependencies_resolved: number;
 }
 
 export interface TreeEntry {
@@ -71,6 +79,10 @@ export interface FileContent {
   size_bytes: number;
   line_count: number;
   content: string;
+  parse_status: string;
+  parse_error: string | null;
+  symbol_count: number;
+  import_count: number;
 }
 
 export interface SearchResult {
@@ -147,10 +159,13 @@ function parseRepository(value: unknown): RepositorySummary {
     directory_count: asNumber(record.directory_count, "directory count"),
     supported_file_count: asNumber(record.supported_file_count, "supported file count"),
     total_size_bytes: asNumber(record.total_size_bytes, "total size"),
+    symbol_count: asNumber(record.symbol_count, "symbol count"),
+    import_count: asNumber(record.import_count, "import count"),
+    dependency_count: asNumber(record.dependency_count, "dependency count"),
   };
 }
 
-function parseScanRun(value: unknown): ScanRun {
+export function parseScanRun(value: unknown): ScanRun {
   const record = asRecord(value, "scan run");
   return {
     id: asNumber(record.id, "run id"),
@@ -166,6 +181,11 @@ function parseScanRun(value: unknown): ScanRun {
     skipped_files: asNumber(record.skipped_files, "skipped files"),
     truncated: asBoolean(record.truncated, "truncated flag"),
     error_message: asNullableString(record.error_message, "run error"),
+    files_parsed: asNumber(record.files_parsed, "files parsed"),
+    files_parse_failed: asNumber(record.files_parse_failed, "parse failures"),
+    symbols_extracted: asNumber(record.symbols_extracted, "symbols extracted"),
+    imports_extracted: asNumber(record.imports_extracted, "imports extracted"),
+    dependencies_resolved: asNumber(record.dependencies_resolved, "dependencies resolved"),
   };
 }
 
@@ -222,7 +242,7 @@ export async function deleteRepository(repoId: number): Promise<void> {
 
 export async function startScan(repoId: number): Promise<{ run_id: number; status: string }> {
   const record = asRecord(
-    await apiFetch<unknown>(`/api/v1/repos/${repoId}/scan`, { method: "POST" }),
+    await apiFetch<unknown>(`/api/v1/repos/${repoId}/index`, { method: "POST" }),
     "scan start",
   );
   return {
@@ -232,7 +252,7 @@ export async function startScan(repoId: number): Promise<{ run_id: number; statu
 }
 
 export async function getScanStatus(repoId: number): Promise<ScanRun | null> {
-  const payload = asRecord(await apiFetch<unknown>(`/api/v1/repos/${repoId}/scan`), "scan status");
+  const payload = asRecord(await apiFetch<unknown>(`/api/v1/repos/${repoId}/index`), "scan status");
   return payload.run === null ? null : parseScanRun(payload.run);
 }
 
@@ -265,6 +285,10 @@ export async function fetchFile(repoId: number, path: string): Promise<FileConte
     size_bytes: asNumber(record.size_bytes, "file size"),
     line_count: asNumber(record.line_count, "line count"),
     content: asString(record.content, "file content"),
+    parse_status: asString(record.parse_status, "parse status"),
+    parse_error: asNullableString(record.parse_error, "parse error"),
+    symbol_count: asNumber(record.symbol_count, "file symbol count"),
+    import_count: asNumber(record.import_count, "file import count"),
   };
 }
 

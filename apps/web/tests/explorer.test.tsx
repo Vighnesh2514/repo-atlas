@@ -81,6 +81,10 @@ const FILE_CONTENT = {
   size_bytes: 42,
   line_count: 3,
   content: "export function run() {\n  return 1;\n}\n",
+  parse_status: "ok",
+  parse_error: null,
+  symbol_count: 1,
+  import_count: 0,
 };
 
 function defaultRoutes(url: string) {
@@ -101,6 +105,61 @@ function defaultRoutes(url: string) {
   }
   if (parsed.pathname === "/api/v1/repos/1/file") {
     return jsonResponse(FILE_CONTENT);
+  }
+  if (parsed.pathname === "/api/v1/repos/1/symbols") {
+    return jsonResponse({
+      repo_id: 1,
+      file: {
+        path: parsed.searchParams.get("path") ?? "",
+        parse_status: "ok",
+        parse_error: null,
+        symbol_count: 2,
+        import_count: 0,
+      },
+      total: 2,
+      symbols: [
+        {
+          id: 10,
+          repo_id: 1,
+          file_id: 1,
+          file_path: "src/app.ts",
+          parent_id: null,
+          name: "run",
+          qualname: "run",
+          kind: "function",
+          start_line: 1,
+          start_col: 1,
+          end_line: 3,
+          end_col: 2,
+          signature: "export function run() {",
+          is_exported: true,
+          visibility: "public",
+          parameters: [],
+          language: "typescript",
+          doc: null,
+        },
+        {
+          id: 11,
+          repo_id: 1,
+          file_id: 1,
+          file_path: "src/app.ts",
+          parent_id: 10,
+          name: "normalize",
+          qualname: "run.normalize",
+          kind: "function",
+          start_line: 2,
+          start_col: 3,
+          end_line: 2,
+          end_col: 20,
+          signature: "function normalize() {}",
+          is_exported: false,
+          visibility: "public",
+          parameters: [],
+          language: "typescript",
+          doc: null,
+        },
+      ],
+    });
   }
   return undefined;
 }
@@ -181,5 +240,46 @@ describe("ExplorerView", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("export function run()");
     });
+  });
+
+  it("shows the symbol outline and navigates to a symbol range", async () => {
+    nav.params = new URLSearchParams("repo=1&path=src%2Fapp.ts");
+    installFetch([(url) => defaultRoutes(url)]);
+
+    render(<ExplorerView />);
+    await screen.findByRole("option", { name: "sample-repo" });
+
+    await userEvent.click(screen.getByRole("tab", { name: "Symbols" }));
+
+    const runLabel = await screen.findByText("run", { selector: "span.truncate" });
+    expect(screen.getByText("normalize", { selector: "span.truncate" })).toBeInTheDocument();
+    expect(screen.getAllByText("Parsed").length).toBeGreaterThan(0);
+
+    const runButton = runLabel.closest("button");
+    expect(runButton).not.toBeNull();
+    await userEvent.click(runButton as HTMLButtonElement);
+
+    await waitFor(() =>
+      expect(nav.replace).toHaveBeenCalledWith(
+        "/explorer?repo=1&path=src%2Fapp.ts&line=1&endLine=3",
+        expect.objectContaining({ scroll: false }),
+      ),
+    );
+  });
+
+  it("highlights the focused symbol range", async () => {
+    nav.params = new URLSearchParams("repo=1&path=src%2Fapp.ts&line=2&endLine=3");
+    installFetch([(url) => defaultRoutes(url)]);
+
+    render(<ExplorerView />);
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("export function run()");
+    });
+
+    const focused = document.querySelector('[data-line="2"]');
+    const outside = document.querySelector('[data-line="1"]');
+    expect(focused?.className).toContain("bg-accent/10");
+    expect(outside?.className).not.toContain("bg-accent/10");
   });
 });

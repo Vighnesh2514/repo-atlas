@@ -38,6 +38,9 @@ class RepositoryResponse(BaseModel):
     directory_count: int
     supported_file_count: int
     total_size_bytes: int
+    symbol_count: int
+    import_count: int
+    dependency_count: int
 
 
 class RepositoryListResponse(BaseModel):
@@ -59,6 +62,11 @@ class ScanRunResponse(BaseModel):
     skipped_files: int
     truncated: bool
     error_message: str | None
+    files_parsed: int
+    files_parse_failed: int
+    symbols_extracted: int
+    imports_extracted: int
+    dependencies_resolved: int
 
 
 class ScanStatusResponse(BaseModel):
@@ -100,6 +108,10 @@ class FileContentResponse(BaseModel):
     size_bytes: int
     line_count: int
     content: str
+    parse_status: str
+    parse_error: str | None
+    symbol_count: int
+    import_count: int
 
 
 class SearchResultResponse(BaseModel):
@@ -149,7 +161,13 @@ def delete_repository(
     return Response(status_code=204)
 
 
-@router.post("/{repo_id}/scan", response_model=ScanStartResponse, status_code=202, summary="Start a repository scan")
+@router.post("/{repo_id}/scan", response_model=ScanStartResponse, status_code=202, include_in_schema=False)
+@router.post(
+    "/{repo_id}/index",
+    response_model=ScanStartResponse,
+    status_code=202,
+    summary="Run code intelligence indexing",
+)
 def start_repository_scan(
     repo_id: int,
     request: Request,
@@ -160,7 +178,12 @@ def start_repository_scan(
     return {"run_id": run_id, "status": "queued"}
 
 
-@router.get("/{repo_id}/scan", response_model=ScanStatusResponse, summary="Latest scan status")
+@router.get("/{repo_id}/scan", response_model=ScanStatusResponse, include_in_schema=False)
+@router.get(
+    "/{repo_id}/index",
+    response_model=ScanStatusResponse,
+    summary="Latest indexing status",
+)
 def get_scan_status(
     repo_id: int,
     connection: sqlite3.Connection = Depends(get_db),

@@ -66,7 +66,8 @@ describe("Dashboard", () => {
 
     expect(await screen.findByText("Registered locally")).toBeInTheDocument();
     expect(screen.getByText("Across all repositories")).toBeInTheDocument();
-    expect(screen.getByText("Including empty folders")).toBeInTheDocument();
+    expect(screen.getByText("Classes, functions and methods")).toBeInTheDocument();
+    expect(screen.getByText("Resolved local imports")).toBeInTheDocument();
   });
 
   it("shows the backend identity once the health check resolves", async () => {

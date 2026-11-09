@@ -33,7 +33,7 @@ export function Topbar({ onOpenMenu }: TopbarProps) {
       <div className="ml-auto flex items-center gap-2.5">
         <span className="hidden items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11px] text-ink-muted md:inline-flex">
           <span aria-hidden="true" className="size-1 rounded-full bg-accent" />
-          Phase 2 · Explorer
+          Phase 3 · Intelligence
         </span>
         <ApiStatusPill />
       </div>

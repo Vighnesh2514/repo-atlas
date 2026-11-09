@@ -20,6 +20,9 @@ REPO_FIELDS = {
     "directory_count",
     "supported_file_count",
     "total_size_bytes",
+    "symbol_count",
+    "import_count",
+    "dependency_count",
 }
 
 

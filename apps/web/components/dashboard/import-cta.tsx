@@ -14,7 +14,7 @@ export function ImportCta() {
             Register a local folder and scan its structure
           </p>
         </div>
-        <Badge tone="accent">Phase 2</Badge>
+        <Badge tone="accent">Phase 3</Badge>
       </div>
 
       <div className="grid-backdrop p-6">
@@ -25,8 +25,8 @@ export function ImportCta() {
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-ink">Point RepoAtlas at a local repository</p>
             <p className="mt-1 text-xs leading-relaxed text-ink-faint">
-              The scanner reads file metadata only. Secrets, binaries and build output are
-              excluded, and your files are never modified.
+              Supported source files are parsed locally into symbols and imports. Secrets,
+              binaries and build output are excluded, and your files are never modified.
             </p>
           </div>
           <Link

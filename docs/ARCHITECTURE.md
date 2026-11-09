@@ -76,7 +76,7 @@ apps/api/app/
 ### 2.3 Indexing pipeline
 
 ```
-scan ──▶ filter ──▶ classify ──▶ persist ──▶ (Phase 3: parse → extract → resolve) ──▶ snapshot
+scan ──▶ filter ──▶ classify ──▶ persist structure ──▶ parse ──▶ extract ──▶ resolve ──▶ persist intelligence ──▶ snapshot
 ```
 
 | Stage | Detail |
@@ -84,21 +84,55 @@ scan ──▶ filter ──▶ classify ──▶ persist ──▶ (Phase 3: p
 | **scan** | Iterative `os.scandir` walk. Symlinks and Windows junctions are **never** followed; unreadable directories/folders are counted and skipped. Collects path, size, mtime, extension. |
 | **filter** | Deny-lists build/vendor/secret directories; excludes secret and generated filenames; rejects known-binary extensions. Text files are streamed in batches; unknown extensions get an 8 KiB NUL/control-byte sniff. |
 | **classify** | Assign a language (`javascript`, `typescript`, `tsx`, `python`). Oversized files are stored as metadata with `skip_reason='too_large'` so they remain visible in the tree but cannot be read. |
-| **persist** | Batched inserts (200 rows) on one connection; progress written to `index_runs`; aggregate counts refreshed at the end. |
-| **parse** | Phase 3: `tree_sitter_language_pack.get_parser(lang)` → AST. Parse failures are recorded, not fatal. |
-| **extract** | Phase 3: per-language extractor → symbols, imports, references. |
-| **resolve** | Phase 3: module specifiers → repo-relative paths with `verified`/`estimated` confidence. |
+| **persist structure** | Batched inserts (200 rows) on one connection; progress written to `index_runs`; aggregate counts refreshed at the end. |
+| **parse** | `tree_sitter_language_pack.get_parser(lang)` → AST through a per-language adapter. Syntax errors produce a partial result; a parser exception marks only that file failed. |
+| **extract** | Adapters emit `ParsedSymbol` and `ParsedImport` values with 1-based spans, parameters, visibility and parent indexes. |
+| **resolve** | Module specifiers → repository-relative paths with status `resolved`/`unresolved`/`external`/`ambiguous`, confidence and a reason. |
+| **persist intelligence** | Parent-first symbol inserts, one edge per imported symbol, per-file `SAVEPOINT` isolation, 200-file keyset pages. |
 | **snapshot** | Phase 4: build the in-memory NetworkX graph for the repo on demand. |
 
-**Current rescan rule:** Phase 2 performs a full rescan (`DELETE` then streamed re-insert). Hash-based
-incremental indexing is the Phase 3 target; `files.content_hash` is present but not populated yet.
+**Current rescan rule:** Phase 3 still performs a full structural rescan and full re-parse. Deleting
+file rows cascades symbols and edges, so a rebuild cannot duplicate them. Hash-based incremental
+parsing remains future work; `files.content_hash` is present but unpopulated.
 
 **Concurrency:** one background thread per repository, guarded by a module-level registry so a second
 scan returns `409 scan_in_progress`. Progress is persisted to `index_runs` and polled by the UI.
-SQLite writes are serialised by one connection per scan. **No background job system** (ADR-8).
+Tree-sitter parser objects are cached **per thread** because they are not thread-safe. SQLite writes
+are serialised by one connection per scan. **No background job system** (ADR-8).
 On startup, orphaned `queued`/`running` runs are marked failed so the UI cannot get stuck (ADR-13).
 
-### 2.4 Graph model
+### 2.4 Code intelligence engine (Phase 3)
+
+```
+file bytes ──▶ SourceAdapter.parse ──▶ ParseResult { symbols, imports, has_syntax_errors }
+                                              │
+                                              ├─ ParsedSymbol: name, qualname, kind, span,
+                                              │                signature, parameters, visibility,
+                                              │                doc, parent index
+                                              └─ ParsedImport: module, name, alias, type,
+                                                               type-only, location
+```
+
+- **Adapters** are stateless and only read the AST. `python_adapter.py`,
+  `javascript_adapter.py` and `typescript_adapter.py` (TS + TSX) share a `SourceAdapter` protocol and
+  a thread-local parser cache.
+- **Locations** are converted from 0-based/byte columns to 1-based/character columns using
+  precomputed line starts.
+- **Failure isolation:** `parse_source` catches parser exceptions; the pipeline adds a per-file
+  `SAVEPOINT` so a persistence error rolls back only that file.
+- **Limits:** 1 MiB read cap, 5,000 symbols and 2,000 imports per file; files are processed in
+  200-row keyset pages so no repository-wide source is held in memory.
+- **Resolution** never invents a target. `resolved` edges carry confidence `verified` for direct
+  file/module matches and `estimated` for index files or tsconfig aliases. `unresolved`, `external`
+  and `ambiguous` are stored as declarations with a reason. ECMAScript resolution supports relative
+  paths, extension probing, `index.*`, TS ESM `.js`→`.ts` mapping, and the nearest
+  `tsconfig/jsconfig` `baseUrl`/`paths`. Python resolution supports relative imports, stdlib/third-party
+  classification, `src/` layouts and monorepo source roots derived from project markers and package
+  parents.
+- **Storage:** one `edges` row per imported symbol (file-level target), with `imported_name`,
+  `import_type`, `alias`, `is_type_only`, `status`, `confidence`, `resolution` and `reason`.
+
+### 2.5 Graph model
 
 - **Nodes:** files (primary). Symbols are shown inside a node's inspector; symbol-level graphs are a
   post-MVP toggle.
@@ -106,7 +140,7 @@ On startup, orphaned `queued`/`running` runs are marked failed so the UI cannot 
 - **Storage:** rows in `edges`; NetworkX is a **computed view**, not a datastore.
 - **Layout:** deterministic, computed client-side (ADR-7).
 
-### 2.5 AI assistant
+### 2.6 AI assistant
 
 ```
 question ──▶ query planner ──▶ local retrieval (FTS5 + symbols + paths)
@@ -136,13 +170,17 @@ POST   /api/v1/repos                 register a local directory                 
 GET    /api/v1/repos                 list repositories with counts                  (Phase 2)
 GET    /api/v1/repos/{id}            repository details                             (Phase 2)
 DELETE /api/v1/repos/{id}            remove RepoAtlas metadata (never disk files)   (Phase 2)
-POST   /api/v1/repos/{id}/scan       start a background scan (202)                  (Phase 2)
-GET    /api/v1/repos/{id}/scan       latest run + live progress counters            (Phase 2)
+POST   /api/v1/repos/{id}/index      full indexing: structure + parse (202)      (Phase 3)
+GET    /api/v1/repos/{id}/index      latest run + parse progress counters          (Phase 3)
 GET    /api/v1/repos/{id}/tree       one directory level                            (Phase 2)
-GET    /api/v1/repos/{id}/file       read a source file with size/binary checks     (Phase 2)
+GET    /api/v1/repos/{id}/file       read a source file + parse metadata            (Phase 3)
 GET    /api/v1/repos/{id}/search     file-name/path search                          (Phase 2)
 GET    /api/v1/fs/roots              local drives + home                            (Phase 2)
 GET    /api/v1/fs/directories        folder names only (picker)                     (Phase 2)
+GET    /api/v1/repos/{id}/symbols    symbols filtered by path/q/kind                (Phase 3)
+GET    /api/v1/repos/{id}/imports    imports/re-exports for a file                 (Phase 3)
+GET    /api/v1/repos/{id}/dependencies outbound/inbound edges + status summary     (Phase 3)
+GET    /api/v1/repos/{id}/intelligence statistics, parse errors, last run          (Phase 3)
 GET    /api/v1/repos/{id}/graph      nodes + edges (paged/filtered)                 (Phase 4)
 GET    /api/v1/repos/{id}/impact     inbound dependents + confidence                (Phase 5)
 POST   /api/v1/repos/{id}/ask        SSE stream of answer tokens + citations        (Phase 6)
@@ -302,6 +340,41 @@ Each connection is used by exactly one request at a time, so there is no concurr
 **Cost:** the safety net against accidental cross-thread reuse is removed; enforced by keeping
 connections request-scoped.
 
+### ADR-17 — Tree-sitter through per-language adapters
+
+**Decision:** `tree-sitter-language-pack` behind a `SourceAdapter` protocol; one adapter per language
+family (Python, ECMAScript, TypeScript/TSX) with a thread-local parser cache.
+**Why:** the Phase 0 audit verified prebuilt Windows wheels on Python 3.14; adapters keep AST-specific
+node names out of the pipeline and make adding a language a single file. Parsers are not thread-safe,
+so each scan thread gets its own instance.
+**Cost:** three adapters and a small cache; grammar upgrades are contained.
+
+### ADR-18 — Explicit resolution status instead of best-effort targets
+
+**Decision:** every import is stored with `status` (`resolved | unresolved | external | ambiguous`),
+`confidence`, resolution method and a human-readable reason. Ambiguity produces no target.
+**Why:** static analysis cannot be complete; inventing a target would poison the Phase 4 graph and
+Phase 5 impact analysis. `external` and `unresolved` are still useful data (what the file depends on).
+**Cost:** more UI states and schema columns; the API never returns a guessed path.
+
+### ADR-19 — Per-file savepoints and bounded pages
+
+**Decision:** parse files in 200-row keyset pages, each in a `SAVEPOINT`; a failing file rolls back
+alone and is marked `failed` while the run continues.
+**Why:** one malformed or pathological file must not discard a whole repository index, and the process
+must stay bounded on an 8 GB machine. Keyset pagination avoids holding a read cursor open while
+writing to the same SQLite connection.
+**Cost:** extra transaction bookkeeping and a final aggregation pass.
+
+### ADR-20 — Heuristic Python source roots
+
+**Decision:** discover Python import roots from the repository root, `src/`, directories containing
+project markers, and parents of top-level packages.
+**Why:** `from app.services import users` is common in monorepos where `app/` lives under
+`apps/api/`. A fixed root would classify local imports as external (observed and fixed during
+Phase 3 verification).
+**Cost:** unusual layouts can still be misclassified; ambiguity is reported rather than guessed.
+
 ---
 
 ## 5. Performance budget
@@ -318,6 +391,11 @@ connections request-scoped.
 Measured in Phase 2: a 128-file / 47-directory repository scanned inside a sub-second window on this
 machine; the tree endpoint returns one level in a few milliseconds. Memory stays flat because batches
 are streamed and no repository tree is held in memory.
+
+Measured in Phase 3: this repository (156 stored files, 123 parsed Python/TS/TSX files) produced
+1,165 symbols and 668 import declarations in **529 ms** end to end; the API process settled at ~37 MB
+working set. Parsing is CPU-bound but fast enough that a full re-parse per scan is acceptable at this
+scale.
 
 Memory guards: stream Directory scans; never load a whole repo into memory; cap file size at 1 MB
 by default; cap graph response at 5,000 nodes with a "narrow your filters" state.

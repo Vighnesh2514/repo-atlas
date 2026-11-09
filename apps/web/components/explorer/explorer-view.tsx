@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 import { CodeViewer } from "@/components/code/code-viewer";
 import { FileSearch } from "@/components/explorer/file-search";
 import { FileTree } from "@/components/explorer/file-tree";
+import { SymbolOutline } from "@/components/explorer/symbol-outline";
 import { RepositoryStatusBadge } from "@/components/repositories/repository-status";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -15,16 +16,30 @@ import { Panel } from "@/components/ui/panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCount } from "@/lib/format";
 import { useRepositories } from "@/lib/hooks/use-repositories";
+import { cn } from "@/lib/utils/cn";
+
+type ExplorerTab = "files" | "symbols";
+
+function parseLine(value: string | null): number | null {
+  if (!value) {
+    return null;
+  }
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 ? number : null;
+}
 
 export function ExplorerView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { repositories, loading, error, refresh } = useRepositories();
+  const [tab, setTab] = useState<ExplorerTab>("files");
 
   const requestedId = Number(searchParams.get("repo") ?? "");
   const repository =
     repositories.find((item) => item.id === requestedId) ?? repositories[0];
   const filePath = searchParams.get("path") ?? "";
+  const focusLine = parseLine(searchParams.get("line"));
+  const focusEndLine = parseLine(searchParams.get("endLine"));
 
   const selectFile = useCallback(
     (path: string) => {
@@ -32,6 +47,22 @@ export function ExplorerView() {
         return;
       }
       const params = new URLSearchParams({ repo: String(repository.id), path });
+      router.replace(`/explorer?${params.toString()}`, { scroll: false });
+    },
+    [repository, router],
+  );
+
+  const selectSymbol = useCallback(
+    (symbol: { file_path: string; start_line: number; end_line: number }) => {
+      if (!repository) {
+        return;
+      }
+      const params = new URLSearchParams({
+        repo: String(repository.id),
+        path: symbol.file_path,
+        line: String(symbol.start_line),
+        endLine: String(symbol.end_line),
+      });
       router.replace(`/explorer?${params.toString()}`, { scroll: false });
     },
     [repository, router],
@@ -113,7 +144,7 @@ export function ExplorerView() {
         <RepositoryStatusBadge status={repository.status} />
         <span className="text-[11px] text-ink-faint">
           {formatCount(repository.file_count)} files · {formatCount(repository.directory_count)}{" "}
-          folders
+          folders · {formatCount(repository.symbol_count)} symbols
         </span>
         <Link
           href="/repositories"
@@ -125,20 +156,62 @@ export function ExplorerView() {
 
       <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <Panel className="flex h-[70vh] min-h-[420px] flex-col overflow-hidden">
-          <div className="border-b border-line p-2.5">
-            <FileSearch repoId={repository.id} onSelect={selectFile} />
+          <div
+            role="tablist"
+            aria-label="Explorer panel"
+            className="flex shrink-0 gap-1 border-b border-line p-2"
+          >
+            {(
+              [
+                ["files", "Files"],
+                ["symbols", "Symbols"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={tab === value}
+                onClick={() => setTab(value)}
+                className={cn(
+                  "rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors",
+                  tab === value
+                    ? "bg-surface-raised text-ink"
+                    : "text-ink-faint hover:text-ink",
+                )}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          <div className="min-h-0 flex-1 overflow-auto p-2">
-            <FileTree
-              key={repository.id}
-              repoId={repository.id}
-              activePath={filePath}
-              onSelect={selectFile}
-            />
-          </div>
-          <div className="border-t border-line px-3 py-2 text-[10px] text-ink-faint">
-            Structure only · contents are read on demand
-          </div>
+
+          {tab === "files" ? (
+            <>
+              <div className="border-b border-line p-2.5">
+                <FileSearch repoId={repository.id} onSelect={selectFile} />
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto p-2">
+                <FileTree
+                  key={repository.id}
+                  repoId={repository.id}
+                  activePath={filePath}
+                  onSelect={selectFile}
+                />
+              </div>
+              <div className="border-t border-line px-3 py-2 text-[10px] text-ink-faint">
+                Structure only · contents are read on demand
+              </div>
+            </>
+          ) : (
+            <div className="min-h-0 flex-1">
+              <SymbolOutline
+                key={`${repository.id}:${filePath}`}
+                repoId={repository.id}
+                path={filePath}
+                onSelect={selectSymbol}
+              />
+            </div>
+          )}
         </Panel>
 
         <Panel className="h-[70vh] min-h-[420px] overflow-hidden">
@@ -146,6 +219,8 @@ export function ExplorerView() {
             key={`${repository.id}:${filePath}`}
             repoId={repository.id}
             path={filePath}
+            focusLine={focusLine}
+            focusEndLine={focusEndLine}
           />
         </Panel>
       </div>

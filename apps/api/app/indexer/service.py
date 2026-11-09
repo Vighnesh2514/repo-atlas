@@ -18,6 +18,7 @@ from pathlib import Path
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.connection import connect
+from app.indexer.intelligence import run_intelligence
 from app.indexer.scanner import (
     ScanLimits,
     ScanStats,
@@ -174,6 +175,7 @@ def _run_scan(repo_id: int, run_id: int, settings: Settings) -> None:
 
             connection.commit()
             _refresh_directory_counts(connection, repo_id)
+            intelligence = run_intelligence(connection, repo_id, root, run_id, settings)
             _finalise(connection, repo_id, run_id, repo["index_generation"], stats)
             connection.commit()
 
@@ -187,6 +189,10 @@ def _run_scan(repo_id: int, run_id: int, settings: Settings) -> None:
                     "directories": stats.directories_seen,
                     "skipped_files": stats.skipped_files,
                     "truncated": stats.truncated,
+                    "files_parsed": intelligence.files_parsed,
+                    "files_parse_failed": intelligence.files_failed,
+                    "symbols": intelligence.symbols,
+                    "imports": intelligence.imports,
                 },
             )
         except Exception as exc:
@@ -328,6 +334,17 @@ def _finalise(
         "SELECT COUNT(*) AS count FROM directories WHERE repo_id = ? AND rel_path <> ''",
         (repo_id,),
     ).fetchone()
+    intelligence = connection.execute(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM symbols WHERE repo_id = ?) AS symbols,
+            (SELECT COUNT(*) FROM edges
+             WHERE repo_id = ? AND kind IN ('imports', 're_exports')) AS imports,
+            (SELECT COUNT(DISTINCT dst_file_id) FROM edges
+             WHERE repo_id = ? AND status = 'resolved' AND dst_file_id IS NOT NULL) AS dependencies
+        """,
+        (repo_id, repo_id, repo_id),
+    ).fetchone()
 
     _write_progress(connection, run_id, stats)
     connection.execute(
@@ -351,6 +368,9 @@ def _finalise(
             directory_count = ?,
             supported_file_count = ?,
             total_size_bytes = ?,
+            symbol_count = ?,
+            import_count = ?,
+            dependency_count = ?,
             last_indexed_at = (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
             index_generation = ?
         WHERE id = ?
@@ -360,6 +380,9 @@ def _finalise(
             int(directory_count["count"]),
             int(summary["supported"]),
             int(summary["bytes"]),
+            int(intelligence["symbols"]),
+            int(intelligence["imports"]),
+            int(intelligence["dependencies"]),
             int(index_generation) + 1,
             repo_id,
         ),

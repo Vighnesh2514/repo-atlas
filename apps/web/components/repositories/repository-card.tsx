@@ -61,8 +61,8 @@ export function RepositoryCard({ repository, run, onScan, onDelete }: Repository
           <dd className="mt-1 font-mono text-ink">{formatCount(repository.directory_count)}</dd>
         </div>
         <div>
-          <dt className="text-[10px] uppercase tracking-[0.12em] text-ink-faint">Source files</dt>
-          <dd className="mt-1 font-mono text-ink">{formatCount(repository.supported_file_count)}</dd>
+          <dt className="text-[10px] uppercase tracking-[0.12em] text-ink-faint">Symbols</dt>
+          <dd className="mt-1 font-mono text-ink">{formatCount(repository.symbol_count)}</dd>
         </div>
         <div>
           <dt className="text-[10px] uppercase tracking-[0.12em] text-ink-faint">Size</dt>
@@ -75,8 +75,10 @@ export function RepositoryCard({ repository, run, onScan, onDelete }: Repository
           <div className="mb-3 flex items-center gap-2 text-[11px] text-accent">
             <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-accent" />
             <span>
-              Scanning…
-              {run
+              {run && run.files_parsed > 0
+                ? `Parsing ${formatCount(run.files_parsed)} files · ${formatCount(run.symbols_extracted)} symbols`
+                : "Scanning…"}
+              {run && run.files_parsed === 0
                 ? ` ${formatCount(run.files_indexed)} files, ${formatCount(run.directories_seen)} folders`
                 : ""}
             </span>
@@ -145,8 +147,9 @@ export function RepositoryCard({ repository, run, onScan, onDelete }: Repository
         </div>
 
         <p className="mt-2 text-[11px] text-ink-faint">
-          Last scan: {formatRelativeTime(repository.last_indexed_at)} · Files on disk are never
-          modified.
+          Last scan: {formatRelativeTime(repository.last_indexed_at)} ·{" "}
+          {formatCount(repository.symbol_count)} symbols · {formatCount(repository.import_count)}{" "}
+          imports
         </p>
       </div>
     </Panel>

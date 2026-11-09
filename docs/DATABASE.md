@@ -331,6 +331,54 @@ root; the root row (`rel_path = ''`) exists for internal lookups but is never re
 
 
 
+## 3.10 Migration 0003 — Code Intelligence (Phase 3)
+
+Additive only. Verified by `test_additive_migrations_upgrade_existing_database_in_place`.
+
+```sql
+ALTER TABLE symbols ADD COLUMN visibility TEXT;
+ALTER TABLE symbols ADD COLUMN parameters_json TEXT;   -- JSON array of parameter names
+ALTER TABLE symbols ADD COLUMN language TEXT;
+
+-- Import declaration detail on the existing edge model.
+ALTER TABLE edges ADD COLUMN status TEXT NOT NULL DEFAULT 'resolved';
+ALTER TABLE edges ADD COLUMN import_type TEXT;          -- named | default | namespace | star | ...
+ALTER TABLE edges ADD COLUMN imported_name TEXT;
+ALTER TABLE edges ADD COLUMN alias TEXT;
+ALTER TABLE edges ADD COLUMN is_type_only INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE files ADD COLUMN symbol_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN import_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN parse_duration_ms INTEGER;
+
+ALTER TABLE repos ADD COLUMN symbol_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE repos ADD COLUMN import_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE repos ADD COLUMN dependency_count INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE index_runs ADD COLUMN files_parsed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE index_runs ADD COLUMN files_parse_failed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE index_runs ADD COLUMN symbols_extracted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE index_runs ADD COLUMN imports_extracted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE index_runs ADD COLUMN dependencies_resolved INTEGER NOT NULL DEFAULT 0;
+
+CREATE INDEX idx_symbols_kind   ON symbols (repo_id, kind);
+CREATE INDEX idx_edges_status   ON edges   (repo_id, status);
+CREATE INDEX idx_edges_imported ON edges   (repo_id, imported_name);
+```
+
+**Why imports live in `edges`:** an import declaration is a dependency edge. One row is written per
+imported symbol, with `src_file_id` set and `dst_file_id` set only when resolution succeeds. This keeps
+the Phase 4 graph and Phase 5 impact analysis on a single source of truth.
+
+**Status vocabulary:** `resolved` (target file known), `unresolved` (declaration known, no target),
+`external` (stdlib/third-party/built-in), `ambiguous` (multiple candidate files). `confidence` is
+`verified` for direct relative/module matches and `estimated` for index files and tsconfig aliases.
+
+**Symbol identity:** `UNIQUE(file_id, qualname, start_line)` allows same-named symbols in different
+scopes and overloads on different lines, while `INSERT OR IGNORE` prevents exact duplicates.
+
+---
+
 ## 4. Key queries
 
 ### 4.1 One directory level (tree)
@@ -444,6 +492,46 @@ LIMIT ?;
 Substring search cannot use `idx_files_name`, but on a 50k-file repository the scan is cheap and
 bounded by `LIMIT`. Code-content search (FTS5 over `code_chunks`) remains Phase 6.
 
+### 4.8 Symbols for a file / by name (Phase 3)
+
+```sql
+-- File outline (ordered for display)
+SELECT id, name, qualname, kind, parent_symbol_id,
+       start_line, end_line, visibility, is_exported, parameters_json
+FROM symbols
+WHERE repo_id = ? AND file_id = ?
+ORDER BY start_line, start_col, id;
+
+-- Repository-wide name search (input escaped)
+SELECT s.id, s.qualname, s.kind, f.rel_path, s.start_line
+FROM symbols s
+JOIN files f ON f.id = s.file_id
+WHERE s.repo_id = ? AND s.name LIKE ? ESCAPE '\'
+ORDER BY f.rel_path, s.start_line
+LIMIT ?;
+```
+
+### 4.9 Imports and dependency status summary (Phase 3)
+
+```sql
+SELECT e.target_specifier AS module,
+       e.imported_name, e.alias, e.import_type, e.is_type_only,
+       e.status, e.confidence, e.resolution, e.reason,
+       src.rel_path AS source_path, dst.rel_path AS target_path,
+       e.line, e.col
+FROM edges e
+JOIN files src ON src.id = e.src_file_id
+LEFT JOIN files dst ON dst.id = e.dst_file_id
+WHERE e.repo_id = ? AND e.src_file_id = ?
+  AND e.kind IN ('imports', 're_exports')
+ORDER BY e.line, e.col, e.id;
+
+-- Counts by status for a repository
+SELECT status, COUNT(*) FROM edges
+WHERE repo_id = ? AND kind IN ('imports', 're_exports')
+GROUP BY status;
+```
+
 ---
 
 ## 5. Migrations
@@ -460,9 +548,12 @@ bounded by `LIMIT`. Code-content search (FTS5 over `code_chunks`) remains Phase 
 
 ## 6. Data lifecycle
 
-**Phase 2 behaviour:** a scan replaces the repository's file and directory rows as a single run
-(`DELETE` then streamed re-insert). The hash-based rules below are the Phase 3 incremental target;
-`files.content_hash` is present but not yet populated.
+**Phase 2/3 behaviour:** a scan replaces the repository's file and directory rows as a single run
+(`DELETE` then streamed re-insert), then re-parses supported files. Deleting file rows cascades
+symbols and edges, so intelligence results cannot be duplicated across rescans. A failed file rolls
+back only its own savepoint and is recorded with `parse_status='failed'` and a `parse_error`.
+The hash-based rules below are the incremental target; `files.content_hash` is present but not yet
+populated.
 
 | Event | Behaviour (Phase 3 target) |
 | --- | --- |

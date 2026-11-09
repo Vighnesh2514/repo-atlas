@@ -1,4 +1,4 @@
-﻿"""Scanner-level tests: exclusions, limits and failure tolerance."""
+"""Scanner-level tests: exclusions, limits and failure tolerance."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-﻿"""Shared fixtures. Every test gets an isolated SQLite file in a temp directory."""
+"""Shared fixtures. Every test gets an isolated SQLite file in a temp directory."""
 
 from __future__ import annotations
 

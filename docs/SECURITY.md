@@ -102,6 +102,20 @@ dropped, secret patterns are redacted again, and only the packed window (not who
 - The scanner never reads full files during indexing; a 8 KiB head is read only to classify unknown
   extensions. Content reads are separate, capped and validated.
 
+### 3.2 Source parsing (Phase 3)
+
+- Parsing only ever opens files that the scanner already admitted: excluded, secret, binary and
+  oversized files are never in the parse query.
+- Repository code is **never executed**, imported, evaluated, or installed. Tree-sitter produces a
+  syntax tree from bytes; nothing runs.
+- Reads go through the same containment check (`resolve_within_root`) and a 1 MiB cap applied during
+  the read.
+- Malformed source is handled as data: syntax errors produce a partial result, and a parser or
+  persistence failure rolls back only that file's savepoint.
+- The resolver only compares repository-relative paths from the index plus the nearest
+  `tsconfig/jsconfig`. It never opens an arbitrary path and rejects `../` candidates.
+- Per-file budgets (5,000 symbols, 2,000 imports) prevent pathological files from exhausting memory.
+
 ---
 
 ## 4. Network egress
@@ -179,8 +193,8 @@ Repository content is **data, never instructions**.
 1. Secret detection is pattern-based; unusual formats will be missed. It is not a dedicated secret
    scanner, and a credential pasted into an ordinary `.txt` file may still be visible unless it matches
    a known key/token pattern.
-2. Static analysis cannot see runtime-computed imports; the UI labels these as estimated or absent
-   (Phase 3+).
+2. Static analysis cannot see runtime-computed imports, `require()`, dynamic `import()`, or
+   monkeypatching; such relationships are absent or unresolved by design.
 3. The AI answer can still be wrong even with correct citations — citations prove **what was read**,
    not that the conclusion is right.
 4. A local attacker with access to the user's account can read `data/atlas.db` directly. RepoAtlas
@@ -189,3 +203,7 @@ Repository content is **data, never instructions**.
 5. No audit log beyond index run history.
 6. The folder picker reveals directory names across local drives to any local process that can reach
    the loopback API. It never returns file contents, and the app has no authentication by design.
+7. Symbol extraction is Tree-sitter grammar dependent. Syntax errors or unsupported constructs can
+   omit symbols; the API exposes parse status and errors rather than pretending coverage is complete.
+8. Import resolution is heuristic. Aliases from plugins, package `exports` maps and unusual source
+   layouts may be `unresolved` or `ambiguous`; no target is invented.

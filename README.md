@@ -2,13 +2,12 @@
 
 **Visual Codebase Intelligence** — a local-first tool for understanding unfamiliar codebases.
 
-RepoAtlas indexes a local repository, extracts its structure, and lets you browse and search it
-without uploading anything. Dependency graphs, symbol intelligence and AI answers arrive in later
-phases.
+RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
+structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 2 — Repository Explorer complete.** You can register a local repository, scan it,
-> browse the folder tree, search file names and read source with syntax highlighting.
-> Graph, symbol intelligence and AI are **not implemented yet** and are labelled as such in the UI.
+> **Status: Phase 3 — Code Intelligence complete.** Python, JavaScript, TypeScript and TSX are parsed
+> into classes, functions, methods, variables, imports and dependency edges. Dependency graphs, impact
+> analysis and AI answers are **not implemented yet** and are labelled as such in the UI.
 
 ---
 
@@ -17,27 +16,29 @@ phases.
 | Capability | Status |
 | --- | --- |
 | Repository Explorer | ✅ Import a local folder, scan structure, browse folders and files |
+| Source viewer | ✅ Syntax highlighting, line numbers, read-only, parse status |
+| Code Intelligence | ✅ AST symbols, parameters, imports, exports, resolution status |
+| Symbol navigation | ✅ Outline, nested methods, repo-wide symbol search, jump-to-line highlight |
+| Dependency resolution | ✅ Relative/package imports, tsconfig aliases, Python modules, explicit statuses |
 | File search | ✅ Case-insensitive search by file name or path |
-| Source viewer | ✅ Syntax highlighting, line numbers, read-only, 1 MiB read limit |
-| Safety | ✅ Excludes secrets, binaries, generated files, build output and symlinks |
-| Code Intelligence (AST symbols) | ⏳ Phase 3 |
-| Visual Architecture (dependency graph) | ⏳ Phase 4 |
+| Visual Architecture (graph) | ⏳ Phase 4 |
 | Impact Analysis | ⏳ Phase 5 |
 | AI Assistant | ⏳ Phase 6 |
 
 ## Design principles
 
 1. **Local-first.** Indexing and parsing never leave the machine.
-2. **Evidence over guesses.** Future graph edges carry a confidence level; estimates are labelled.
+2. **Evidence over guesses.** Every dependency edge carries a status, confidence and reason.
 3. **Boring infrastructure.** SQLite, the local filesystem, and one Python process. No Docker, Redis, Postgres or vector database.
 4. **Consent before egress.** Source code is only sent to an AI provider when you explicitly configure and enable one.
 
 ## Stack
 
 **Frontend** — Next.js 16.4.5 (App Router, Turbopack), React 19.3.1, TypeScript 5.9.3,
-Tailwind CSS 4.3.5, `prism-react-renderer` 2.4.1, React Flow (`@xyflow/react` 12.12.1, reserved for
-Phase 4), Vitest 5.1.0
-**Backend** — Python 3.14, FastAPI 0.162.2, Pydantic 2.14.3, Uvicorn 0.54.0, SQLite 3.50.4
+Tailwind CSS 4.3.5, `prism-react-renderer` 2.4.1, React Flow (`@xyflow/react` 12.12.1, Phase 4),
+Vitest 5.1.0
+**Backend** — Python 3.14, FastAPI 0.162.2, Pydantic 2.14.3, Uvicorn 0.54.0, SQLite 3.50.4,
+**Tree-sitter 0.26.1** + **tree-sitter-language-pack 1.25.0**
 
 ## Requirements
 
@@ -71,9 +72,8 @@ Copy-Item apps\web\.env.example apps\web\.env.local
 | `BACKEND_API_URL` | `apps/web/.env.local` | `http://127.0.0.1:8000` | Origin Next proxies `/api/*` to |
 | `REPO_ATLAS_ENV` | `apps/api/.env` | `development` | Environment label |
 | `REPO_ATLAS_LOG_LEVEL` | `apps/api/.env` | `INFO` | Log verbosity |
-| `REPO_ATLAS_LOG_JSON` | `apps/api/.env` | `true` | JSON logs vs. text |
 | `REPO_ATLAS_DATA_DIR` | `apps/api/.env` | `<repo>/data` | SQLite + cache location |
-| `REPO_ATLAS_MAX_FILE_BYTES` | `apps/api/.env` | `1048576` | Largest file the viewer will read |
+| `REPO_ATLAS_MAX_FILE_BYTES` | `apps/api/.env` | `1048576` | Scan/read/parse size ceiling |
 | `REPO_ATLAS_MAX_FILES` | `apps/api/.env` | `50000` | Files stored per repository |
 | `REPO_ATLAS_MAX_DEPTH` | `apps/api/.env` | `32` | Directory recursion depth |
 | `REPO_ATLAS_EXCLUDE_DIRS` | `apps/api/.env` | — | Extra folder names to exclude |
@@ -97,9 +97,9 @@ Or start both from one script (Ctrl+C stops both):
 powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1
 ```
 
-Open <http://127.0.0.1:3000>, go to **Repositories**, paste an absolute folder path (or use
-**Browse**), then **Import repository**. The scan starts automatically; open the repository to
-explore it.
+Open <http://127.0.0.1:3000>, go to **Repositories**, import a folder, then open it. The **Symbols**
+tab in the explorer shows the current file's outline and searches symbols across the repository;
+clicking one jumps to its exact line range.
 
 API docs: <http://127.0.0.1:8000/api/docs>
 
@@ -111,17 +111,22 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Liveness + public service identity |
-| POST | `/repos` | Register a local repository (`{"path": "C:\\..."}`) |
+| POST | `/repos` | Register a local repository |
 | GET | `/repos` | List registered repositories |
-| GET | `/repos/{id}` | Repository details and counts |
+| GET | `/repos/{id}` | Details, counts, symbol/import/dependency totals |
 | DELETE | `/repos/{id}` | Remove from RepoAtlas (never touches disk) |
-| POST | `/repos/{id}/scan` | Start a background scan (202) |
-| GET | `/repos/{id}/scan` | Latest scan run and progress |
+| POST | `/repos/{id}/index` | Run full indexing (structure + parsing), 202 |
+| GET | `/repos/{id}/index` | Latest run with structure and parse progress |
 | GET | `/repos/{id}/tree?path=` | One directory level |
-| GET | `/repos/{id}/file?path=` | Read a source file (size/binary/secret checks) |
+| GET | `/repos/{id}/file?path=` | Read a source file + parse metadata |
 | GET | `/repos/{id}/search?q=` | File-name/path search |
-| GET | `/fs/roots` | Local drives + home (folder picker) |
-| GET | `/fs/directories?path=` | List subfolders only (folder picker) |
+| GET | `/repos/{id}/symbols` | `path`/`q`/`kind`/`limit` filters |
+| GET | `/repos/{id}/imports?path=` | Imports and re-exports declared by a file |
+| GET | `/repos/{id}/dependencies?path=&direction=` | Outbound/inbound edges + status summary |
+| GET | `/repos/{id}/intelligence` | Parsing statistics, errors, latest run |
+| GET | `/fs/roots`, `/fs/directories` | Folder-picker listing (directory names only) |
+
+`POST/GET /repos/{id}/scan` remain as hidden aliases for the Phase 2 frontend contract.
 
 ## Test and build
 
@@ -141,14 +146,21 @@ npm run build
 ```
 repo-atlas/
 ├─ apps/
-│  ├─ web/                 # Next.js frontend (thin client)
+│  ├─ web/                 # Next.js frontend
 │  │  ├─ app/              # App Router routes
 │  │  ├─ components/       # layout, dashboard, repositories, explorer, code, system, ui
 │  │  ├─ lib/              # api clients, hooks, formatting, navigation
 │  │  ├─ styles/           # Tailwind v4 theme + globals
 │  │  └─ tests/            # Vitest + Testing Library
 │  └─ api/                 # FastAPI backend
-│     ├─ app/{api,core,db,indexer,services,parsers,analysis,ai}/
+│     ├─ app/
+│     │  ├─ api/           # versioned routers
+│     │  ├─ analysis/      # import resolver + tsconfig
+│     │  ├─ core/          # config, paths, security, logging
+│     │  ├─ db/            # connection, session, migrations
+│     │  ├─ indexer/       # scanner, parse phase, orchestration
+│     │  ├─ parsers/       # Tree-sitter adapters (Python, JS, TS/TSX)
+│     │  └─ services/      # repository + intelligence read models
 │     └─ tests/
 ├─ data/                   # Local SQLite database + caches (git-ignored)
 ├─ docs/                   # PRD, architecture, database, plan, security, phase records
@@ -165,6 +177,7 @@ repo-atlas/
 - [docs/PHASE-0-AUDIT.md](docs/PHASE-0-AUDIT.md) — environment audit and risks
 - [docs/PHASE-1-IMPLEMENTATION.md](docs/PHASE-1-IMPLEMENTATION.md) — Phase 1 build record
 - [docs/PHASE-2-IMPLEMENTATION.md](docs/PHASE-2-IMPLEMENTATION.md) — Phase 2 build record
+- [docs/PHASE-3-IMPLEMENTATION.md](docs/PHASE-3-IMPLEMENTATION.md) — Phase 3 build record
 
 ## License
 

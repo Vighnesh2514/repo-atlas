@@ -8,8 +8,8 @@ export function WorkspaceMetrics() {
   const { repositories, loading } = useRepositories();
 
   const files = repositories.reduce((total, repo) => total + repo.file_count, 0);
-  const directories = repositories.reduce((total, repo) => total + repo.directory_count, 0);
-  const supported = repositories.reduce((total, repo) => total + repo.supported_file_count, 0);
+  const symbols = repositories.reduce((total, repo) => total + repo.symbol_count, 0);
+  const dependencies = repositories.reduce((total, repo) => total + repo.dependency_count, 0);
 
   return (
     <section aria-label="Workspace metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -26,16 +26,16 @@ export function WorkspaceMetrics() {
         icon="code"
       />
       <StatCard
-        label="Directories"
-        value={loading ? "—" : formatCount(directories)}
-        hint="Including empty folders"
-        icon="folder"
+        label="Symbols"
+        value={loading ? "—" : formatCount(symbols)}
+        hint="Classes, functions and methods"
+        icon="branch"
       />
       <StatCard
-        label="Supported files"
-        value={loading ? "—" : formatCount(supported)}
-        hint="JS, TS and Python"
-        icon="branch"
+        label="Dependencies"
+        value={loading ? "—" : formatCount(dependencies)}
+        hint="Resolved local imports"
+        icon="graph"
       />
     </section>
   );

@@ -18,7 +18,8 @@ from app.indexer.filters import looks_binary
 
 _REPO_COLUMNS = """
     id, name, root_path, is_git, git_branch, status, created_at, last_indexed_at,
-    index_generation, file_count, directory_count, supported_file_count, total_size_bytes
+    index_generation, file_count, directory_count, supported_file_count, total_size_bytes,
+    symbol_count, import_count, dependency_count
 """
 
 
@@ -37,6 +38,9 @@ def repository_to_dict(row: sqlite3.Row) -> dict[str, object]:
         "directory_count": int(row["directory_count"]),
         "supported_file_count": int(row["supported_file_count"]),
         "total_size_bytes": int(row["total_size_bytes"]),
+        "symbol_count": int(row["symbol_count"]),
+        "import_count": int(row["import_count"]),
+        "dependency_count": int(row["dependency_count"]),
     }
 
 
@@ -55,6 +59,11 @@ def run_to_dict(row: sqlite3.Row) -> dict[str, object]:
         "skipped_files": int(row["skipped_files"]),
         "truncated": bool(row["truncated"]),
         "error_message": row["error_message"],
+        "files_parsed": int(row["files_parsed"]),
+        "files_parse_failed": int(row["files_parse_failed"]),
+        "symbols_extracted": int(row["symbols_extracted"]),
+        "imports_extracted": int(row["imports_extracted"]),
+        "dependencies_resolved": int(row["dependencies_resolved"]),
     }
 
 
@@ -338,4 +347,8 @@ def read_file(
         "size_bytes": len(raw),
         "line_count": line_count,
         "content": content,
+        "parse_status": file_row["parse_status"],
+        "parse_error": file_row["parse_error"],
+        "symbol_count": int(file_row["symbol_count"]),
+        "import_count": int(file_row["import_count"]),
     }

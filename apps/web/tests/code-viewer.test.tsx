@@ -14,6 +14,10 @@ const FILE = {
   size_bytes: 42,
   line_count: 3,
   content: "export function run() {\n  return 1;\n}",
+  parse_status: "ok",
+  parse_error: null,
+  symbol_count: 1,
+  import_count: 0,
 };
 
 describe("CodeViewer", () => {
@@ -28,6 +32,7 @@ describe("CodeViewer", () => {
 
     await waitFor(() => expect(container.textContent).toContain("export function run()"));
     expect(container.textContent).toContain("typescript");
+    expect(container.textContent).toContain("Parsed");
     expect(container.textContent).toContain("Read-only");
 
     const gutter = container.querySelectorAll("span.sticky");
@@ -67,5 +72,38 @@ describe("CodeViewer", () => {
     render(<CodeViewer repoId={1} path="" />);
 
     expect(screen.getByText("No file selected")).toBeInTheDocument();
+  });
+
+  it("highlights a focused symbol range", async () => {
+    installFetch([(url) => (url.includes("/file?") ? jsonResponse(FILE) : undefined)]);
+
+    const { container } = render(
+      <CodeViewer repoId={1} path="src/app.ts" focusLine={2} focusEndLine={3} />,
+    );
+
+    await waitFor(() => expect(container.textContent).toContain("export function run()"));
+
+    const lineTwo = container.querySelector('[data-line="2"]');
+    const lineOne = container.querySelector('[data-line="1"]');
+    expect(lineTwo?.className).toContain("bg-accent/10");
+    expect(lineOne?.className).not.toContain("bg-accent/10");
+  });
+
+  it("surfaces a parse failure badge", async () => {
+    installFetch([
+      (url) =>
+        url.includes("/file?")
+          ? jsonResponse({
+              ...FILE,
+              parse_status: "failed",
+              parse_error: "Syntax errors in file.",
+            })
+          : undefined,
+    ]);
+
+    const { container } = render(<CodeViewer repoId={1} path="src/app.ts" />);
+
+    await waitFor(() => expect(container.textContent).toContain("Parse failed"));
+    expect(container.querySelector('[title="Syntax errors in file."]')).not.toBeNull();
   });
 });

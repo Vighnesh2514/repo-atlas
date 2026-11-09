@@ -21,6 +21,11 @@ function scanRoute(status: string, overrides: Record<string, unknown> = {}) {
     skipped_files: 0,
     truncated: false,
     error_message: null,
+    files_parsed: 0,
+    files_parse_failed: 0,
+    symbols_extracted: 0,
+    imports_extracted: 0,
+    dependencies_resolved: 0,
     ...overrides,
   };
 }
@@ -115,13 +120,16 @@ describe("RepositoriesView", () => {
             total: 1,
           });
         }
-        if (url.endsWith("/scan") && init?.method === "POST") {
+        if (url.endsWith("/index") && init?.method === "POST") {
           return jsonResponse({ run_id: 10, status: "queued" }, 202);
         }
-        if (url.endsWith("/scan")) {
+        if (url.endsWith("/index")) {
           statusPolls += 1;
           return jsonResponse({
-            run: scanRoute(statusPolls >= 2 ? "completed" : "running"),
+            run: scanRoute(statusPolls >= 2 ? "completed" : "running", {
+              files_parsed: statusPolls >= 2 ? 3 : 3,
+              symbols_extracted: statusPolls >= 2 ? 8 : 8,
+            }),
           });
         }
         return undefined;
@@ -132,11 +140,10 @@ describe("RepositoriesView", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
 
-    expect(await screen.findByText(/scanning…/i)).toBeInTheDocument();
-    expect(await screen.findByText(/3 files, 2 folders/i)).toBeInTheDocument();
+    expect(await screen.findByText(/parsing 3 files · 8 symbols/i)).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.queryByText(/scanning…/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/parsing 3 files/i)).not.toBeInTheDocument();
     });
   });
 
@@ -232,3 +239,4 @@ describe("ImportForm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/enter an absolute folder path/i);
   });
 });
+
