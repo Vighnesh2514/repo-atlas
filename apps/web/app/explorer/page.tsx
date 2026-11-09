@@ -1,24 +1,38 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
-import { PlaceholderPage } from "@/components/ui/placeholder-page";
+import { ExplorerView } from "@/components/explorer/explorer-view";
+import { PageHeader } from "@/components/ui/page-header";
+import { Panel } from "@/components/ui/panel";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = {
   title: "Code Explorer",
 };
 
+function ExplorerFallback() {
+  return (
+    <Panel className="p-6">
+      <Skeleton className="h-9 w-56" />
+      <div className="mt-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <Skeleton className="h-72 w-full" />
+        <Skeleton className="h-72 w-full" />
+      </div>
+    </Panel>
+  );
+}
+
 export default function ExplorerPage() {
   return (
-    <PlaceholderPage
-      title="Code Explorer"
-      description="Browse repository files and inspect the symbols extracted from each one."
-      phase="Phase 2–3"
-      icon="code"
-      planned={[
-        "Read-only source viewer with line numbers and syntax highlighting.",
-        "Symbol outlines for functions, classes, imports and exports.",
-        "Jump from a symbol to its definition and references.",
-        "Fast file search by name and path.",
-      ]}
-    />
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Code Explorer"
+        description="Browse indexed folders, search file names and read source without leaving the machine."
+      />
+      <Suspense fallback={<ExplorerFallback />}>
+        <ExplorerView />
+      </Suspense>
+    </div>
   );
 }

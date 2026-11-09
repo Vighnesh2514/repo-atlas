@@ -39,10 +39,16 @@ credentials.json, service-account*.json, secrets.*
 *.kdbx, *.gpg (encrypted stores)
 ```
 
-Also excluded globally: `.git/`, `node_modules/`, `.venv/`, `venv/`, `dist/`, `build/`, `.next/`,
-`out/`, `coverage/`, `__pycache__/`, `.pytest_cache/`, `target/`, `vendor/bundle/`, `.cache/`.
+Also excluded globally: `.git/`, `.hg/`, `.svn/`, `node_modules/`, `.venv/`, `venv/`, `env/`, `dist/`,
+`build/`, `out/`, `.next/`, `.nuxt/`, `.turbo/`, `coverage/`, `htmlcov/`, `__pycache__/`,
+`.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.idea/`, `.vscode/`, `target/`, `bin/`, `obj/`,
+`vendor/`, `bower_components/`, `.cache/`, and the credential folders `.ssh/`, `.aws/`, `.gnupg/`,
+`.terraform/`.
 
-Users can add exclusions, **not remove the built-in secret list**.
+Generated files (lockfiles, `*.min.js`, `*.map`, `*.generated.*`) are excluded as a class: they are
+large, machine-produced, and never useful in an explorer.
+
+Users can add exclusions with `REPO_ATLAS_EXCLUDE_DIRS`, **not remove the built-in secret list**.
 
 ### 2.2 Content heuristics (defense in depth)
 
@@ -80,6 +86,21 @@ dropped, secret patterns are redacted again, and only the packed window (not who
 5. Reads are capped at `MAX_FILE_BYTES` (default 1 MB) and the cap is applied **while reading**, not
    after `stat`, to avoid racing a growing file.
 6. The target repository is **never written to** (ADR-12). All state lives in `repo-atlas/data/`.
+7. Symlinks and Windows junctions are **never followed** while scanning or browsing. They are counted
+   and skipped, so linked content cannot escape the repository boundary even when the link target is
+   inside it. Verified with a real junction in the test suite.
+
+### 3.1 Repository import and folder picker
+
+- Imports require an **absolute path** to an existing, readable directory. UNC paths and mapped
+  network drives are rejected (`network_path_unsupported`).
+- Duplicate registration is rejected with `409 repository_exists` (case-insensitive on Windows).
+- **Folder picker endpoints** (`/api/v1/fs/roots`, `/api/v1/fs/directories`) exist because a browser
+  cannot reveal a real filesystem path from a native picker. They list **directory names only**:
+  no file contents, no file metadata, no link following, secret/excluded folders hidden, listings
+  capped at 500 entries. They are loopback-only like the rest of the API.
+- The scanner never reads full files during indexing; a 8 KiB head is read only to classify unknown
+  extensions. Content reads are separate, capped and validated.
 
 ---
 
@@ -155,11 +176,16 @@ Repository content is **data, never instructions**.
 
 ## 9. Known limitations (stated, not hidden)
 
-1. Secret detection is pattern-based; unusual formats will be missed.
-2. Static analysis cannot see runtime-computed imports; the UI labels these as estimated or absent.
+1. Secret detection is pattern-based; unusual formats will be missed. It is not a dedicated secret
+   scanner, and a credential pasted into an ordinary `.txt` file may still be visible unless it matches
+   a known key/token pattern.
+2. Static analysis cannot see runtime-computed imports; the UI labels these as estimated or absent
+   (Phase 3+).
 3. The AI answer can still be wrong even with correct citations — citations prove **what was read**,
    not that the conclusion is right.
 4. A local attacker with access to the user's account can read `data/atlas.db` directly. RepoAtlas
    does not encrypt the local database (deliberate: no key management on a single-user laptop, and
    the DB contains code the user already has).
 5. No audit log beyond index run history.
+6. The folder picker reveals directory names across local drives to any local process that can reach
+   the loopback API. It never returns file contents, and the app has no authentication by design.

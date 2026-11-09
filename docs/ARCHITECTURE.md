@@ -55,18 +55,19 @@ no global state library until proven necessary.
 apps/api/app/
 ├── main.py              # FastAPI app factory, router registration, lifespan
 ├── api/                 # HTTP layer only: routing, validation, serialization
-│   ├── repos.py
-│   ├── files.py
-│   ├── graph.py
-│   ├── search.py
-│   ├── impact.py
-│   └── ask.py
-├── core/                # config, paths, logging, errors
-├── db/                  # connection, migrations, repositories (SQL)
-├── indexer/             # scan → filter → parse → persist pipeline
-├── parsers/             # tree-sitter adapters per language
-├── analysis/            # import resolution, graph building, impact queries
-└── ai/                  # retrieval, prompt assembly, provider adapters
+│   ├── v1/
+│   │   ├── health.py    # liveness + identity
+│   │   ├── repos.py     # import, list, scan, tree, file, search, delete
+│   │   └── browse.py    # folder picker (directory names only)
+│   ├── router.py
+│   └── error_handlers.py
+├── core/                # config, paths, security, logging, errors, middleware
+├── db/                  # connection, session dependency, migrations
+├── services/            # repository CRUD, tree/search queries, file reads
+├── indexer/             # filters, streaming scanner, scan orchestration
+├── parsers/             # tree-sitter adapters per language (Phase 3)
+├── analysis/            # import resolution, graph, impact (Phase 3-5)
+└── ai/                  # retrieval, prompt assembly, providers (Phase 6)
 ```
 
 **Layering rule:** `api/` may call services; services may call `db/`, `parsers/`, `analysis/`;
@@ -75,26 +76,27 @@ apps/api/app/
 ### 2.3 Indexing pipeline
 
 ```
-scan ──▶ filter ──▶ read ──▶ parse (Tree-sitter) ──▶ extract ──▶ resolve ──▶ persist ──▶ snapshot
+scan ──▶ filter ──▶ classify ──▶ persist ──▶ (Phase 3: parse → extract → resolve) ──▶ snapshot
 ```
 
 | Stage | Detail |
 | --- | --- |
-| **scan** | Walk the tree with `os.scandir`, never following symlinks out of the repo root. Collect path, size, mtime. |
-| **filter** | Deny-list directories; allow-list extensions; skip binary files (NUL byte sniff); skip files > `MAX_FILE_BYTES` (default 1 MB). |
-| **read** | Read bytes with a hard cap; detect encoding (`utf-8` → `latin-1` fallback). |
-| **parse** | `tree_sitter_language_pack.get_parser(lang)` → AST. Parse failures are recorded, not fatal. |
-| **extract** | Per-language query/extractor → symbols, imports, exports, local references, with byte ranges converted to 1-based line/column. |
-| **resolve** | Turn module specifiers into repo-relative paths; classify `verified` / `estimated` / `external` / `unresolved`. |
-| **persist** | Single SQLite transaction per batch; upsert files, replace symbols/edges for changed files only. |
-| **snapshot** | Build the in-memory NetworkX graph for the repo (lazily, on first graph request) and cache it with the index generation number. |
+| **scan** | Iterative `os.scandir` walk. Symlinks and Windows junctions are **never** followed; unreadable directories/folders are counted and skipped. Collects path, size, mtime, extension. |
+| **filter** | Deny-lists build/vendor/secret directories; excludes secret and generated filenames; rejects known-binary extensions. Text files are streamed in batches; unknown extensions get an 8 KiB NUL/control-byte sniff. |
+| **classify** | Assign a language (`javascript`, `typescript`, `tsx`, `python`). Oversized files are stored as metadata with `skip_reason='too_large'` so they remain visible in the tree but cannot be read. |
+| **persist** | Batched inserts (200 rows) on one connection; progress written to `index_runs`; aggregate counts refreshed at the end. |
+| **parse** | Phase 3: `tree_sitter_language_pack.get_parser(lang)` → AST. Parse failures are recorded, not fatal. |
+| **extract** | Phase 3: per-language extractor → symbols, imports, references. |
+| **resolve** | Phase 3: module specifiers → repo-relative paths with `verified`/`estimated` confidence. |
+| **snapshot** | Phase 4: build the in-memory NetworkX graph for the repo on demand. |
 
-**Incremental rule:** a file is re-parsed only when `content_hash` (SHA-256 of bytes) changes.
-Deleted files are tombstoned. `index_runs` records counts for the UI.
+**Current rescan rule:** Phase 2 performs a full rescan (`DELETE` then streamed re-insert). Hash-based
+incremental indexing is the Phase 3 target; `files.content_hash` is present but not populated yet.
 
-**Concurrency:** one indexing worker per process, using a `threading.Lock` + run registry.
-Parsing releases the GIL in Tree-sitter, so a thread pool of `min(4, cpu_count)` is safe.
-SQLite writes are serialized. **No background job system** (ADR-8).
+**Concurrency:** one background thread per repository, guarded by a module-level registry so a second
+scan returns `409 scan_in_progress`. Progress is persisted to `index_runs` and polled by the UI.
+SQLite writes are serialised by one connection per scan. **No background job system** (ADR-8).
+On startup, orphaned `queued`/`running` runs are marked failed so the UI cannot get stuck (ADR-13).
 
 ### 2.4 Graph model
 
@@ -129,14 +131,21 @@ citation is **validated against the index**; unknown citations are stripped and 
 ## 3. Data flow: indexing a repository
 
 ```
-GET  /api/v1/health                  liveness + public service identity        (Phase 1)
-POST /api/v1/repos                   register path, validate, no parsing
-POST /api/v1/repos/{id}/index        start run (202 + run id)
-GET  /api/v1/repos/{id}/index/status poll or SSE progress
-GET  /api/v1/repos/{id}/tree         lazy directory listing
-GET  /api/v1/repos/{id}/graph        nodes + edges (paged/filtered server-side)
-GET  /api/v1/repos/{id}/impact       inbound dependents + confidence
-POST /api/v1/repos/{id}/ask          SSE stream of answer tokens + citations
+GET    /api/v1/health                liveness + public service identity            (Phase 1)
+POST   /api/v1/repos                 register a local directory                     (Phase 2)
+GET    /api/v1/repos                 list repositories with counts                  (Phase 2)
+GET    /api/v1/repos/{id}            repository details                             (Phase 2)
+DELETE /api/v1/repos/{id}            remove RepoAtlas metadata (never disk files)   (Phase 2)
+POST   /api/v1/repos/{id}/scan       start a background scan (202)                  (Phase 2)
+GET    /api/v1/repos/{id}/scan       latest run + live progress counters            (Phase 2)
+GET    /api/v1/repos/{id}/tree       one directory level                            (Phase 2)
+GET    /api/v1/repos/{id}/file       read a source file with size/binary checks     (Phase 2)
+GET    /api/v1/repos/{id}/search     file-name/path search                          (Phase 2)
+GET    /api/v1/fs/roots              local drives + home                            (Phase 2)
+GET    /api/v1/fs/directories        folder names only (picker)                     (Phase 2)
+GET    /api/v1/repos/{id}/graph      nodes + edges (paged/filtered)                 (Phase 4)
+GET    /api/v1/repos/{id}/impact     inbound dependents + confidence                (Phase 5)
+POST   /api/v1/repos/{id}/ask        SSE stream of answer tokens + citations        (Phase 6)
 ```
 
 All endpoints live under the versioned `/api/v1` prefix. Non-`/api` FastAPI surfaces
@@ -256,16 +265,59 @@ invalidated by content hash rather than trust in the repo.
 
 ---
 
+### ADR-13 — Background scan thread, reconciled on startup
+
+**Decision:** scanning runs in one daemon thread per repository; `POST /repos/{id}/scan` returns 202
+immediately and the client polls `GET /repos/{id}/scan`.
+**Why:** a synchronous scan would hold an HTTP request open for the whole walk, make progress
+invisible, and time out on large repositories. A thread registry prevents concurrent scans of the same
+repository (409). On startup, any `queued`/`running` run left by a previous process is marked failed
+and its repository set to `error` — an in-process thread cannot survive a restart, and a stuck
+"Scanning" card would otherwise be permanent.
+**Cost:** polling every 700 ms instead of push; acceptable locally and far simpler than SSE/websockets.
+
+### ADR-14 — Directories are stored explicitly
+
+**Decision:** add a `directories` table (root row `rel_path = ''`) instead of deriving the tree from
+`files.dir_path`.
+**Why:** empty folders must appear; one-level listing becomes O(children) rather than a descendant
+scan; and the tree must never list a directory as its own child (a bug this schema made obvious).
+**Cost:** one extra table and two count refreshes per scan.
+
+### ADR-15 — Folder picking is a narrow server-side API
+
+**Decision:** `GET /fs/roots` and `GET /fs/directories` list drive roots and folder names; there is no
+endpoint that returns file contents for browsing.
+**Why:** browsers deliberately do not expose absolute filesystem paths. A server-side picker is the
+only way to offer "choose a folder" without asking users to type paths from memory.
+**Cost:** it lists directory names across local drives. Mitigated by loopback-only binding, no file
+contents, no link following, and hiding credential folders (`.ssh`, `.aws`, `.gnupg`, `.terraform`).
+
+### ADR-16 — One SQLite connection per request, thread-shared
+
+**Decision:** `check_same_thread=False` on request connections.
+**Why:** FastAPI runs sync endpoints in a threadpool and may create the dependency, run the handler,
+and close the connection on different workers. SQLite's default affinity check turns that into a 500.
+Each connection is used by exactly one request at a time, so there is no concurrent use.
+**Cost:** the safety net against accidental cross-thread reuse is removed; enforced by keeping
+connections request-scoped.
+
+---
+
 ## 5. Performance budget
 
 | Operation | Budget | Approach |
 | --- | --- | --- |
 | Directory listing (1 dir) | < 50 ms | `scandir`, no recursive walk |
-| File open (≤ 1 MB) | < 100 ms | single read, no re-parse on the request path |
-| Index 2,000 files | < 60 s | 4 threads, per-file isolation, batched commits |
-| Incremental re-index (no changes) | < 5 s | hash + mtime short-circuit |
+| File open (≤ 1 MB) | < 100 ms | single capped read, no re-parse on the request path |
+| Index 2,000 files | < 60 s | streaming walk, 200-row batches, one writer |
+| Incremental re-index (no changes) | < 5 s | Phase 3 target; Phase 2 always rescans |
 | Graph payload (1,000 nodes) | < 1 MB | compact arrays, server-side filter, no per-node metadata |
 | Impact query (3 hops) | < 100 ms | recursive CTE with `depth` guard and indexes |
+
+Measured in Phase 2: a 128-file / 47-directory repository scanned inside a sub-second window on this
+machine; the tree endpoint returns one level in a few milliseconds. Memory stays flat because batches
+are streamed and no repository tree is held in memory.
 
 Memory guards: stream Directory scans; never load a whole repo into memory; cap file size at 1 MB
 by default; cap graph response at 5,000 nodes with a "narrow your filters" state.

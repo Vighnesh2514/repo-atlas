@@ -23,9 +23,15 @@ _PRAGMAS = (
 
 
 def connect(database_path: Path) -> sqlite3.Connection:
-    """Open a configured connection. The caller owns the connection."""
+    """Open a configured connection. The caller owns the connection.
+
+    ``check_same_thread=False`` is required because FastAPI may run a sync
+    endpoint and its dependency cleanup on different threadpool workers. Each
+    connection is used by one request at a time, so it is never shared
+    concurrently; the scanner opens its own connection in its worker thread.
+    """
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(str(database_path), timeout=5.0)
+    connection = sqlite3.connect(str(database_path), timeout=5.0, check_same_thread=False)
     connection.row_factory = sqlite3.Row
     for pragma in _PRAGMAS:
         connection.execute(pragma)

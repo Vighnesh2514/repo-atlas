@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 
-import { ImportPlaceholder } from "@/components/dashboard/import-placeholder";
+import { ImportCta } from "@/components/dashboard/import-cta";
 import { RecentRepositories } from "@/components/dashboard/recent-repositories";
 import { RoadmapPanel } from "@/components/dashboard/roadmap-panel";
-import { StatCard } from "@/components/dashboard/stat-card";
+import { WorkspaceMetrics } from "@/components/dashboard/workspace-metrics";
 import { ApiStatusCard } from "@/components/system/api-status";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
@@ -19,29 +19,14 @@ export default function DashboardPage() {
         eyebrow="Workspace overview"
         title="Dashboard"
         description="Understand a codebase you have never seen: structure, dependencies and impact — kept entirely on this machine."
-        actions={<Badge tone="accent">Phase 1 · Foundation</Badge>}
+        actions={<Badge tone="accent">Phase 2 · Explorer</Badge>}
       />
 
-      <section aria-label="Workspace metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Repositories"
-          value="0"
-          hint="No repositories imported"
-          icon="repositories"
-        />
-        <StatCard
-          label="Indexed files"
-          value="—"
-          hint="Available after indexing"
-          icon="code"
-        />
-        <StatCard label="Symbols" value="—" hint="Available after parsing" icon="branch" />
-        <StatCard label="Graph edges" value="—" hint="Available after analysis" icon="graph" />
-      </section>
+      <WorkspaceMetrics />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(340px,1fr)]">
         <div className="space-y-6">
-          <ImportPlaceholder />
+          <ImportCta />
           <RecentRepositories />
         </div>
         <div className="space-y-6">

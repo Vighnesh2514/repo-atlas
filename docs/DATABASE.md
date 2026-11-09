@@ -286,16 +286,67 @@ the settings row holds only provider name, base URL, model id, `enabled` flag an
 
 ---
 
-## 4. Key queries
+## 3.9 Migration 0002 — Repository Explorer (Phase 2)
 
-### 4.1 Lazily loaded directory tree
+Additive only; no Phase 1 table is recreated and no row is dropped.
 
 ```sql
-SELECT id, name, rel_path, ext, language, size_bytes, parse_status,
-       EXISTS (SELECT 1 FROM files c WHERE c.repo_id = f.repo_id AND c.dir_path = f.rel_path) AS has_children
-FROM files f
+-- denormalised aggregate counts for the repository list
+ALTER TABLE repos ADD COLUMN file_count          INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE repos ADD COLUMN directory_count     INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE repos ADD COLUMN supported_file_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE repos ADD COLUMN total_size_bytes    INTEGER NOT NULL DEFAULT 0;
+
+-- why a stored file cannot be read/parsed: 'unsupported' | 'too_large' | NULL
+ALTER TABLE files ADD COLUMN skip_reason TEXT;
+
+-- scan progress and honest skip counters
+ALTER TABLE index_runs ADD COLUMN directories_seen   INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE index_runs ADD COLUMN skipped_directories INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE index_runs ADD COLUMN skipped_files      INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE index_runs ADD COLUMN truncated          INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE directories (
+    id              INTEGER PRIMARY KEY,
+    repo_id         INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    rel_path        TEXT    NOT NULL,      -- '' for the repository root
+    parent_path     TEXT    NOT NULL,
+    name            TEXT    NOT NULL,
+    depth           INTEGER NOT NULL DEFAULT 0,
+    file_count      INTEGER NOT NULL DEFAULT 0,
+    child_dir_count INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (repo_id, rel_path)
+);
+
+CREATE INDEX idx_dirs_parent ON directories (repo_id, parent_path);
+CREATE INDEX idx_files_name  ON files (repo_id, name);
+```
+
+**Why a `directories` table:** deriving the tree from `files` cannot represent empty folders and
+requires scanning all descendants for a single directory listing. Storing directories explicitly makes
+one-level listing O(children) and keeps empty folders visible. `repo.directory_count` excludes the
+root; the root row (`rel_path = ''`) exists for internal lookups but is never returned as a child.
+
+---
+
+
+
+## 4. Key queries
+
+### 4.1 One directory level (tree)
+
+```sql
+-- immediate child directories (the root row never lists itself)
+SELECT name, rel_path, file_count, child_dir_count
+FROM directories
+WHERE repo_id = ? AND parent_path = ? AND rel_path <> ''
+ORDER BY name COLLATE NOCASE;
+
+-- immediate files
+SELECT name, rel_path, size_bytes, ext, language, parse_status, skip_reason
+FROM files
 WHERE repo_id = ? AND dir_path = ?
-ORDER BY has_children DESC, name;
+ORDER BY name COLLATE NOCASE;
 ```
 
 ### 4.2 File with symbols
@@ -378,6 +429,21 @@ WHERE repo_id = ? AND dst_file_id IS NOT NULL
   AND (? IS NULL OR confidence = ?);
 ```
 
+### 4.7 File-name search (Phase 2)
+
+```sql
+-- Input is escaped: \ % _ are prefixed with \ so user text is never a wildcard.
+SELECT name, rel_path, size_bytes, language
+FROM files
+WHERE repo_id = ?
+  AND (name LIKE ? ESCAPE '\' OR rel_path LIKE ? ESCAPE '\')
+ORDER BY length(rel_path), rel_path COLLATE NOCASE
+LIMIT ?;
+```
+
+Substring search cannot use `idx_files_name`, but on a 50k-file repository the scan is cheap and
+bounded by `LIMIT`. Code-content search (FTS5 over `code_chunks`) remains Phase 6.
+
 ---
 
 ## 5. Migrations
@@ -394,7 +460,11 @@ WHERE repo_id = ? AND dst_file_id IS NOT NULL
 
 ## 6. Data lifecycle
 
-| Event | Behaviour |
+**Phase 2 behaviour:** a scan replaces the repository's file and directory rows as a single run
+(`DELETE` then streamed re-insert). The hash-based rules below are the Phase 3 incremental target;
+`files.content_hash` is present but not yet populated.
+
+| Event | Behaviour (Phase 3 target) |
 | --- | --- |
 | Repo deleted | `ON DELETE CASCADE` removes files → symbols/edges/chunks (triggers keep FTS in sync) |
 | File deleted from disk | row marked `parse_status='skipped'` in the run, then removed in cleanup; FTS triggers fire |

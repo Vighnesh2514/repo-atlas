@@ -27,29 +27,46 @@ function renderDashboard() {
 
 describe("Dashboard", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(HEALTHY_PAYLOAD)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/v1/health")) {
+          return Promise.resolve(jsonResponse(HEALTHY_PAYLOAD));
+        }
+        if (url.includes("/api/v1/repos")) {
+          return Promise.resolve(jsonResponse({ repositories: [], total: 0 }));
+        }
+        return Promise.resolve(jsonResponse({ error: { code: "not_found", message: url } }, 404));
+      }),
+    );
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("renders the dashboard sections", () => {
+  it("renders the dashboard sections", async () => {
     renderDashboard();
 
     expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Import a repository" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Recent repositories" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "System status" })).toBeInTheDocument();
+
+    expect(await screen.findByText("No repositories yet")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /open repository manager/i })).toHaveAttribute(
+      "href",
+      "/repositories",
+    );
   });
 
-  it("marks unimplemented actions as unavailable", () => {
+  it("shows zero workspace metrics when nothing is imported", async () => {
     renderDashboard();
 
-    expect(screen.getByRole("button", { name: /import repository/i })).toBeDisabled();
-    expect(screen.getByText(/not enabled yet/i)).toBeInTheDocument();
-    expect(screen.getByText("No repositories yet")).toBeInTheDocument();
-    expect(screen.getByText(/available after indexing/i)).toBeInTheDocument();
+    expect(await screen.findByText("Registered locally")).toBeInTheDocument();
+    expect(screen.getByText("Across all repositories")).toBeInTheDocument();
+    expect(screen.getByText("Including empty folders")).toBeInTheDocument();
   });
 
   it("shows the backend identity once the health check resolves", async () => {

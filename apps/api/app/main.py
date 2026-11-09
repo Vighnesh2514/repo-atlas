@@ -22,6 +22,7 @@ from app.core.config import API_V1_PREFIX, Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.db.connection import apply_migrations, connect
+from app.indexer.service import reconcile_interrupted_scans
 
 logger = logging.getLogger("repo_atlas.app")
 
@@ -40,12 +41,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved.data_dir.mkdir(parents=True, exist_ok=True)
         with closing(connect(resolved.database_path)) as connection:
             applied = apply_migrations(connection, resolved.migrations_dir)
+            recovered = reconcile_interrupted_scans(connection)
         logger.info(
             "startup_complete",
             extra={
                 "event": "startup_complete",
                 "environment": resolved.environment,
                 "migrations_applied": applied,
+                "interrupted_runs_failed": recovered,
             },
         )
         yield

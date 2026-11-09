@@ -16,7 +16,15 @@ export type IconName =
   | "check"
   | "database"
   | "branch"
-  | "search";
+  | "search"
+  | "folder"
+  | "folder-open"
+  | "file"
+  | "chevron-right"
+  | "chevron-down"
+  | "trash"
+  | "plus"
+  | "arrow-left";
 
 const paths: Record<IconName, ReactNode> = {
   dashboard: (
@@ -116,6 +124,31 @@ const paths: Record<IconName, ReactNode> = {
       <path d="m16 16 4.5 4.5" />
     </>
   ),
+  folder: (
+    <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z" />
+  ),
+  "folder-open": (
+    <>
+      <path d="M3 9.5A2.5 2.5 0 0 1 5.5 7H9l2 2h6.5A2.5 2.5 0 0 1 20 11.5V12" />
+      <path d="M3.5 12h17l-2.4 6.2a1.5 1.5 0 0 1-1.4 0.9H5.4a1.5 1.5 0 0 1-1.4-1z" />
+    </>
+  ),
+  file: (
+    <>
+      <path d="M6 3.5h7.5L19 9v11.5H6z" />
+      <path d="M13 3.5V9h5.5" />
+    </>
+  ),
+  "chevron-right": <path d="m9 5 7 7-7 7" />,
+  "chevron-down": <path d="m5 9 7 7 7-7" />,
+  trash: (
+    <>
+      <path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13" />
+      <path d="M10.5 11v5M13.5 11v5" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  "arrow-left": <path d="M19 12H5.5M11 5.5 4.5 12l6.5 6.5" />,
 };
 
 interface IconProps extends SVGProps<SVGSVGElement> {

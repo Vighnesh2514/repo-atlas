@@ -1,6 +1,6 @@
 # RepoAtlas — Development Plan
 
-**Phase 1 status: complete.** See [PHASE-1-IMPLEMENTATION.md](PHASE-1-IMPLEMENTATION.md).
+**Phase 2 status: complete.** See [PHASE-2-IMPLEMENTATION.md](PHASE-2-IMPLEMENTATION.md).
 
 ---
 
@@ -178,21 +178,27 @@ Effort: 1–2 sessions.
 **Goal:** point at a folder, browse it.
 
 Tasks
-1. `POST /api/repos` — validate directory, normalize path, reject duplicates, detect Git.
-2. Scanner: `os.scandir` walk, ignore lists, binary sniff, size cap, symlink policy, depth cap.
-3. Persist `files` rows; compute `language` from extension.
-4. `GET /api/repos`, `GET /api/repos/{id}`, `DELETE /api/repos/{id}`.
-5. `GET /api/repos/{id}/tree?dir=` lazy listing with `has_children`.
-6. `GET /api/repos/{id}/file?path=` with size/secret refusals and line numbers.
-7. UI: repo list, import dialog with native-ish path input, file tree (virtualized), code viewer,
-   repo summary header.
-8. `POST /api/repos/{id}/index` placeholder that runs scan only (no parsing yet) with progress counts.
+1. `POST /api/v1/repos` — validate directory, normalize path, reject duplicates, detect Git.
+2. Scanner: iterative `os.scandir` walk, exclusion lists, binary sniff, size cap, link policy, depth cap.
+3. Persist `files` and `directories` rows; compute `language` from extension.
+4. `GET /api/v1/repos`, `GET /api/v1/repos/{id}`, `DELETE /api/v1/repos/{id}`.
+5. `GET /api/v1/repos/{id}/tree?path=` one-level listing from the `directories` table.
+6. `GET /api/v1/repos/{id}/file?path=` with size/secret/binary refusals and line counts.
+7. UI: repository manager, folder picker, file tree, search, syntax-highlighted viewer.
+8. `POST /api/v1/repos/{id}/scan` background run with progress counters (no parsing yet).
 
 Gate
 - Import any local repo; 2,000 files listed in < 3 s.
 - `node_modules`, `.git`, `.env` never appear.
 - Path traversal payloads (`..\..\Windows\win.ini`, absolute paths, encoded variants) return 400.
 - Tree expands lazily; opening a 500 KB file renders in < 200 ms.
+
+**Status: complete (9 Nov 2026).** Delivered and verified: **91 backend tests, 29 frontend tests**,
+clean lint/type-check, production build, and a browser end-to-end run on a real repository
+(128 files, 47 folders, 97 source files). Deviations from this plan: full rescan instead of
+incremental, background scan thread with polling, an explicit `directories` table, folder-picker
+endpoints, and binaries/generated files excluded rather than stored. Details in
+[PHASE-2-IMPLEMENTATION.md](PHASE-2-IMPLEMENTATION.md) §7.
 
 Effort: 2–3 sessions.
 
