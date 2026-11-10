@@ -1,6 +1,6 @@
 # RepoAtlas — Development Plan
 
-**Phase 5.1 status: complete.** See [PHASE-5.1-IMPLEMENTATION.md](PHASE-5.1-IMPLEMENTATION.md).
+**Phase 5.2 status: complete.** See [PHASE-5.2-IMPLEMENTATION.md](PHASE-5.2-IMPLEMENTATION.md).
 
 ---
 
@@ -298,6 +298,42 @@ text" is an exact token phrase rather than a byte substring.
 
 Effort: 1–2 sessions.
 
+### Phase 5.2 — Context building and evidence validation
+
+**Goal:** turn retrieval hits into reliable, fresh, budgeted context before any provider exists.
+
+Tasks
+1. Structured evidence model (stable ID, repo/file, path, language, evidence type, symbol, lines,
+   snippet, retrieval method, ranking, freshness, generation, content hash).
+2. Deterministic ranking with explainable components (search score, query-term coverage, type
+   priority, exact-match and dependency bonuses).
+3. Deduplication: identical snippets, overlapping/adjacent chunks, superseded file metadata, and
+   distinct-symbol preservation.
+4. Context builder with item/character/token/line budgets, selected and excluded evidence, warnings
+   and completeness status.
+5. Full-file SHA-256 freshness in the existing `files.content_hash` column; reject stale, missing,
+   inaccessible, secret-shaped and invalid-range evidence.
+6. `POST /api/v1/repos/{id}/context` with validated schemas and optional expected generation.
+7. Tests for freshness, same-size/same-mtime edits, secrets, isolation, budgets and determinism.
+
+Gate
+- Context works on a real repository; ranking and IDs are deterministic.
+- Overlapping/duplicate evidence is handled without losing distinct symbols.
+- Budgets are enforced and every truncation/exclusion is explained.
+- Same-size/same-mtime changes, deletions and inaccessible files are rejected.
+- Provider-independent operation with no network calls; all prior tests pass.
+
+**Status: complete (10 Nov 2026).** Delivered: evidence model, deterministic ranking, chunk/duplicate
+deduplication, bounded context builder, per-request source snapshot cache, full-file content-hash
+freshness, validation statuses, 21 new tests and the `POST /context` endpoint. Verified with **194
+backend tests** and **55 frontend tests**, clean lint/type-check/build, and a real 180-file repository
+(2,145 chunks, all 144 parsed files hashed; 103–204 ms targeted contexts, 179 ms for an eight-item
+natural-language context). No migration was needed. Deviations: adjacent **symbol** ranges are not
+merged (distinct symbols are preserved); exact-snippet dedup is per file; the context API expands
+multi-term questions per term for recall while ranking on the full question.
+
+Effort: 1–2 sessions.
+
 ### Phase 5 — Impact analysis
 
 **Goal:** "what breaks if I change this?"
@@ -321,8 +357,8 @@ Effort: 2 sessions.
 **Goal:** grounded answers with working citations.
 
 Tasks
-1. Retrieval: consume the Phase 5.1 search/evidence service (symbol → FTS5 → path → 1-hop
-   neighbours); token budget packing.
+1. Retrieval: consume the Phase 5.2 context builder (ranked, validated evidence) instead of
+   re-implementing search; add 1-hop neighbours and token budget packing.
 2. Provider abstraction: `OpenAICompatibleProvider`, `OllamaProvider`; streaming via SSE.
 3. Consent flow: settings UI, pre-flight payload preview, server-side `enabled` check.
 4. Citation parsing + validation against the index; strip unknown citations; flag partial answers.

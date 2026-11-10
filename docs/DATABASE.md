@@ -78,7 +78,7 @@ CREATE TABLE files (
     language      TEXT,                              -- 'javascript' | 'typescript' | 'tsx' | 'python' | NULL
     size_bytes    INTEGER NOT NULL DEFAULT 0,
     mtime_ns      INTEGER NOT NULL DEFAULT 0,
-    content_hash  TEXT,                              -- sha256 hex; NULL when unreadable
+    content_hash  TEXT,                              -- full-file sha256 hex; NULL when unreadable/unparsed
     line_count    INTEGER NOT NULL DEFAULT 0,
     parse_status  TEXT    NOT NULL DEFAULT 'pending'
                   CHECK (parse_status IN ('pending','ok','partial','failed','skipped')),
@@ -599,6 +599,36 @@ the reader can validate freshness without trusting stored paths alone.
 scans cannot duplicate chunks. Files whose full content matches a credential pattern are never
 chunked. No absolute path is stored or returned.
 
+### 4.12 Context evidence (Phase 5.2)
+
+Phase 5.2 adds **no schema**. It writes the full-file SHA-256 to the pre-existing
+`files.content_hash` column during parsing and reads it back during validation:
+
+```sql
+-- Parsing: one hash per parsed file (raw bytes)
+UPDATE files SET content_hash = ? WHERE id = ?;
+
+-- Candidate identity + stored hash + generation
+SELECT f.id, f.rel_path, f.language, f.size_bytes, f.mtime_ns, f.content_hash
+FROM files f
+WHERE f.repo_id = ? AND f.id IN (…);
+
+-- Dependency bonus (resolved edges only)
+SELECT src_file_id, COUNT(*) FROM edges
+WHERE repo_id = ? AND status = 'resolved' AND src_file_id IN (…)
+GROUP BY src_file_id;
+```
+
+`code_chunks.chunk_hash` is a hash of the **window text**, not the file, and is not used for
+freshness. On every context request each unique candidate file is read at most once (≤ 1 MiB),
+hashed and compared with `files.content_hash`. A mismatch, missing hash, missing file, permission
+error, binary data or secret pattern excludes the evidence with an explicit status. Stale evidence is
+never returned as valid and no automatic re-index is triggered.
+
+Evidence is not persisted; it is a deterministic view over `files`, `symbols`, `code_chunks` and
+`edges`. Context responses carry `index_generation`, and an optional expected-generation guard lets a
+caller detect a concurrent rescan.
+
 ---
 
 ## 5. Migrations
@@ -619,8 +649,9 @@ chunked. No absolute path is stored or returned.
 (`DELETE` then streamed re-insert), then re-parses supported files. Deleting file rows cascades
 symbols and edges, so intelligence results cannot be duplicated across rescans. A failed file rolls
 back only its own savepoint and is recorded with `parse_status='failed'` and a `parse_error`.
-The hash-based rules below are the incremental target; `files.content_hash` is present but not yet
-populated.
+`files.content_hash` is now populated with the full-file SHA-256 for every parsed file (Phase 5.2);
+it remains NULL for unreadable/unparsed files. The hash-based incremental rules below are still the
+target — the current implementation performs a full reparse.
 
 **Phase 4:** no rows are written for the graph. `repos.index_generation` is bumped at the end of a
 successful run and keys the in-memory NetworkX cache; repository deletion explicitly invalidates it.

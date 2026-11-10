@@ -67,6 +67,9 @@ class SearchHit:
     symbol_qualname: str | None = None
     symbol_kind: str | None = None
     chunk_text: str | None = None
+    chunk_id: int | None = None
+    chunk_hash: str | None = None
+    content_hash: str | None = None
 
 
 @dataclass(slots=True)
@@ -121,6 +124,11 @@ def _filter_sql(filters: SearchFilters) -> tuple[str, list[Any]]:
         )
 
     return (" AND ".join(clauses), params)
+
+
+def query_tokens(query: str) -> list[str]:
+    """Normalise a question/query into lowercase alphanumeric terms."""
+    return [token.casefold() for token in _TOKEN_RE.findall(query)]
 
 
 def _fts_query(query: str) -> str | None:
@@ -204,6 +212,48 @@ def search_repository(
         "has_more": offset + len(results) < total,
         "results": results,
     }
+
+
+def collect_search_hits(
+    connection: sqlite3.Connection,
+    repo_id: int,
+    *,
+    query: str,
+    search_type: str,
+    language: str | None,
+    directory: str | None,
+    limit: int,
+) -> tuple[list[SearchHit], bool]:
+    """Return ranked hits for context building without materialising snippets.
+
+    This is the same retrieval path as the public search endpoint, so context
+    assembly never invents a second search implementation. ``limited`` is true
+    when the requested mode had more matching rows than were fetched.
+    """
+    if search_type not in _SEARCH_TYPES:
+        raise AppError("Unknown search type.", code="invalid_search_type", status_code=400)
+
+    filters = normalize_filters(language, directory)
+    limit = max(1, min(limit, MAX_ALL_RESULTS))
+
+    if search_type == "all":
+        hits, exact, limited = _search_all(connection, repo_id, query, filters)
+        if len(hits) > limit:
+            return hits[:limit], True
+        return hits, limited or not exact
+
+    if search_type == "auto":
+        hits, total = _auto_hits(connection, repo_id, query, filters, limit, 0)
+        return hits, total > limit
+
+    getter = {
+        "filename": _filename_hits,
+        "path": _path_hits,
+        "symbol": _symbol_hits,
+        "code": _code_hits,
+    }[search_type]
+    hits, total = getter(connection, repo_id, query, filters, limit, 0)
+    return hits, total > limit
 
 
 def _search_all(
@@ -310,6 +360,7 @@ def _filename_hits(
     rows = connection.execute(
         f"""
         SELECT f.id, f.rel_path, f.name, f.language, f.size_bytes, f.mtime_ns,
+               f.content_hash,
                CASE WHEN f.name = ? COLLATE NOCASE THEN 0
                     WHEN f.name LIKE ? ESCAPE '\\' THEN 1
                     ELSE 2 END AS rank
@@ -342,6 +393,7 @@ def _filename_hits(
                     1: "Filename starts with query",
                     2: "Filename contains query",
                 }[rank],
+                content_hash=row["content_hash"],
             )
         )
     return hits, total
@@ -374,6 +426,7 @@ def _path_hits(
     rows = connection.execute(
         f"""
         SELECT f.id, f.rel_path, f.name, f.language, f.size_bytes, f.mtime_ns,
+               f.content_hash,
                CASE WHEN f.rel_path = ? COLLATE NOCASE THEN 0
                     WHEN f.rel_path LIKE ? ESCAPE '\\' THEN 1
                     ELSE 2 END AS rank
@@ -406,6 +459,7 @@ def _path_hits(
                     1: "Path starts with query",
                     2: "Path contains query",
                 }[rank],
+                content_hash=row["content_hash"],
             )
         )
     return hits, total
@@ -444,6 +498,7 @@ def _symbol_hits(
         f"""
         SELECT s.id, s.file_id, s.name, s.qualname, s.kind, s.start_line, s.end_line,
                f.rel_path, f.name AS file_name, f.language, f.size_bytes, f.mtime_ns,
+               f.content_hash,
                CASE WHEN s.name = ? COLLATE NOCASE THEN 0
                     WHEN s.name LIKE ? ESCAPE '\\' THEN 1
                     WHEN s.qualname LIKE ? ESCAPE '\\' THEN 2
@@ -495,6 +550,7 @@ def _symbol_hits(
                 symbol_name=row["name"],
                 symbol_qualname=row["qualname"],
                 symbol_kind=row["kind"],
+                content_hash=row["content_hash"],
             )
         )
     return hits, total
@@ -533,7 +589,9 @@ def _code_hits(
     rows = connection.execute(
         f"""
         SELECT c.id AS chunk_id, c.file_id, c.start_line, c.end_line, c.text,
+               c.chunk_hash,
                f.rel_path, f.name, f.language, f.size_bytes, f.mtime_ns,
+               f.content_hash,
                bm25(code_chunks_fts) AS bm
         FROM code_chunks_fts
         JOIN code_chunks c ON c.id = code_chunks_fts.rowid
@@ -563,6 +621,9 @@ def _code_hits(
                 score=round(1.0 / (1.0 + abs(bm)), 6),
                 ranking=f"SQLite FTS5 BM25 ({bm:.4f}; lower is better)",
                 chunk_text=row["text"],
+                chunk_id=int(row["chunk_id"]),
+                chunk_hash=row["chunk_hash"],
+                content_hash=row["content_hash"],
             )
         )
     return hits, total

@@ -151,6 +151,25 @@ dropped, secret patterns are redacted again, and only the packed window (not who
 - Responses contain repository-relative paths only. Snippets are capped at 1,600 characters and
   evidence ranges at 500 lines.
 
+### 3.5 Context evidence validation (Phase 5.2)
+
+- Context candidates come only from repository-scoped queries; every selected item is re-resolved and
+  read through `resolve_within_root`, so traversal and symlink/junction escapes remain blocked.
+- Freshness is a full-file SHA-256 comparison (`files.content_hash` written at parse time), not
+  size/mtime. Same-size/same-mtime edits are detected. A missing hash or mismatch is `stale` and the
+  evidence is excluded; no automatic re-index is started.
+- Files that are deleted, unreadable, oversized or binary are excluded as `missing` or `inaccessible`.
+- The **current** file text is scanned for credential patterns before its hash is accepted; a file
+  that became secret-shaped after indexing is `rejected_secret`. Snippets are always taken from the
+  validated current content, never from an unverified stored chunk.
+- Evidence ranges are checked against the current line count; invalid ranges are rejected.
+- Validation statuses are explicit (`valid`, `stale`, `missing`, `inaccessible`, `rejected_secret`,
+  `invalid_range`) and appear on excluded evidence. A failed validation is never converted to valid.
+- Context reads are bounded: at most 120 search hits, 60 ranked candidates, 1 MiB per file, one read
+  and one hash per unique file per request, and 12 items / 24,000 chars / 6,000 estimated tokens /
+  80 lines per item by default. Truncation and budget exclusions are reported.
+- No provider SDK, network client or credential is used by the context path.
+
 ---
 
 ## 4. Network egress
@@ -252,3 +271,8 @@ Repository content is **data, never instructions**.
 13. Chunks overlap by three lines, so adjacent code results can describe the same region. Secret
     scanning is pattern-based and refuses whole files from indexing when a pattern matches; it does
     not redact indexed values.
+14. Context validation reads each candidate file (bounded to 1 MiB) to hash it; a very broad question
+    can therefore read up to 60 files. Candidate and budget caps are enforced.
+15. Freshness is content-hash based: reverting a file to its indexed bytes is (correctly) treated as
+    fresh, and defending against a deliberate SHA-256 collision is out of scope. Old indexes without
+    `content_hash` are reported stale until rescanned.

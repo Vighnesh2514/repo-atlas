@@ -18,7 +18,7 @@ from app.analysis.resolver import ImportResolver, Resolution
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.paths import resolve_within_root
-from app.indexer.chunks import index_code_chunks
+from app.indexer.chunks import hash_source, index_code_chunks
 from app.parsers.base import ParsedImport, ParsedSymbol
 from app.parsers.engine import parse_source
 
@@ -150,11 +150,21 @@ def _parse_file(
 
     result = parse_source(language, source)
     duration_ms = int((time.perf_counter() - started) * 1000)
+    digest = hash_source(source)
     stats.chunks += index_code_chunks(
         connection, repo_id=repo_id, file_id=file_id, source=source
     )
     if result.error is not None:
-        _mark_file(connection, file_id, "failed", result.error, 0, 0, duration_ms)
+        _mark_file(
+            connection,
+            file_id,
+            "failed",
+            result.error,
+            0,
+            0,
+            duration_ms,
+            content_hash=digest,
+        )
         stats.files_failed += 1
         return
 
@@ -202,6 +212,7 @@ def _parse_file(
         inserted_symbols,
         inserted_imports,
         duration_ms,
+        content_hash=digest,
     )
 
 
@@ -365,15 +376,17 @@ def _mark_file(
     symbols: int,
     imports: int,
     duration_ms: int,
+    *,
+    content_hash: str | None = None,
 ) -> None:
     connection.execute(
         """
         UPDATE files
         SET parse_status = ?, parse_error = ?, symbol_count = ?, import_count = ?,
-            parse_duration_ms = ?
+            parse_duration_ms = ?, content_hash = COALESCE(?, content_hash)
         WHERE id = ?
         """,
-        (status, error, symbols, imports, duration_ms, file_id),
+        (status, error, symbols, imports, duration_ms, content_hash, file_id),
     )
 
 

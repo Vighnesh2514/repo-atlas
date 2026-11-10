@@ -94,7 +94,7 @@ scan ──▶ filter ──▶ classify ──▶ persist structure ──▶ p
 | **extract** | Adapters emit `ParsedSymbol` and `ParsedImport` values with 1-based spans, parameters, visibility and parent indexes. |
 | **resolve** | Module specifiers → repository-relative paths with status `resolved`/`unresolved`/`external`/`ambiguous`, confidence and a reason. |
 | **persist intelligence** | Parent-first symbol inserts, one edge per imported symbol, per-file `SAVEPOINT` isolation, 200-file keyset pages. |
-| **index chunks** | For every parsed source file, 12-line windows (3-line overlap, 4,000-char cap) are written to `code_chunks`; FTS5 triggers update `code_chunks_fts`. Files whose content matches a credential pattern are skipped. |
+| **index chunks** | For every parsed source file, 12-line windows (3-line overlap, 4,000-char cap) are written to `code_chunks`; FTS5 triggers update `code_chunks_fts`. Files whose content matches a credential pattern are skipped. The full-file SHA-256 is stored in the pre-existing `files.content_hash` column. |
 | **snapshot** | Phase 4: build the in-memory NetworkX graph for the repo on demand from `files` + resolved `edges`, cache it by index generation, and serialise bounded filtered views. |
 
 **Current rescan rule:** Phase 3 still performs a full structural rescan and full re-parse. Deleting
@@ -184,7 +184,37 @@ GET /repos/{id}/evidence?path=&start_line=&end_line=
 - **Limits:** pages are capped at 50 results; `type=all` fetches at most 200 hits per mode and
   200 merged results, reporting `limited`/`total_is_exact`.
 
-### 2.7 AI assistant
+### 2.7 Context building and evidence validation (Phase 5.2)
+
+```
+POST /repos/{id}/context
+  question ──▶ Phase 5.1 search (full question + per-term recall)
+           ──▶ deterministic ranking (base, coverage, type, exact, dependency)
+           ──▶ deduplicate / merge overlapping chunks / preserve distinct symbols
+           ──▶ read + SHA-256 each candidate file once
+           ──▶ validate (hash, range, secret, binary, generation)
+           ──▶ pack into explicit item / character / token / line budget
+           ──▶ selected evidence + excluded reasons + warnings
+```
+
+- **Evidence model:** stable ID, repo/file IDs, relative path, language, evidence type (actual AST
+  kinds, `code_chunk`, or `file_metadata`), symbol name/qualname, lines, snippet, retrieval method,
+  ranking components, freshness, content hash and index generation.
+- **Ranking:** `0.50 × search score + 0.30 × query-term coverage + 0.15 × type priority` plus
+  explainable exact-match and dependency bonuses; ties break on type, path, line and ID. No
+  confidence percentages and no semantic claims.
+- **Deduplication:** identical chunk text is dropped, overlapping/adjacent code chunks from one file
+  are merged up to the per-item line limit, file metadata is superseded by symbol/code evidence, and
+  distinct symbol IDs are preserved even when their ranges overlap.
+- **Freshness:** `files.content_hash` is a full-file SHA-256 written during parsing. Every context
+  request re-reads the file once, hashes it, and compares; size/mtime changes are irrelevant. Missing
+  hashes, hash mismatch, deleted files, permission errors, binary content, secret patterns and
+  invalid ranges become explicit validation statuses and are excluded.
+- **Budget:** defaults 12 items / 24,000 chars / 6,000 estimated tokens / 80 lines per item. Clipping
+  or exclusion is always marked (`truncated`, `truncation_reason`, excluded reason, warning).
+- **No provider:** nothing in this path imports an AI SDK or opens a network connection.
+
+### 2.8 AI assistant
 
 ```
 question ──▶ query planner ──▶ local retrieval (FTS5 + symbols + paths)
@@ -220,6 +250,7 @@ GET    /api/v1/repos/{id}/tree       one directory level                        
 GET    /api/v1/repos/{id}/file       read a source file + parse metadata            (Phase 3)
 GET    /api/v1/repos/{id}/search     filename/path/symbol/code search + paging        (Phase 5.1)
 GET    /api/v1/repos/{id}/evidence  validated source line range + stale metadata     (Phase 5.1)
+POST   /api/v1/repos/{id}/context   ranked, validated evidence within a budget        (Phase 5.2)
 GET    /api/v1/fs/roots              local drives + home                            (Phase 2)
 GET    /api/v1/fs/directories        folder names only (picker)                     (Phase 2)
 GET    /api/v1/repos/{id}/symbols    symbols filtered by path/q/kind                (Phase 3)
@@ -479,6 +510,17 @@ indexes.
 **Cost:** FTS5 tokenization normalizes punctuation and underscores, so "exact text" means an exact
 token phrase rather than a byte-for-byte substring; chunk results may overlap by three lines.
 
+### ADR-26 — Full-file hashes for evidence freshness
+
+**Decision:** store a SHA-256 of the raw indexed bytes in the already-present `files.content_hash`
+column and require a match before evidence is returned. `code_chunks.chunk_hash` remains a per-window
+hash only.
+**Why:** size and modification time can both stay unchanged across an edit; a content hash detects
+it. Reusing the existing nullable column avoids a migration, and hashing happens once during parsing
+and once per unique candidate file per context request.
+**Cost:** a context request reads each candidate file (bounded to 1 MiB) instead of only the cited
+lines; old indexes without hashes are reported stale until a rescan.
+
 ---
 
 ## 5. Performance budget
@@ -511,9 +553,16 @@ count matches). A full structure + parse + chunk rescan took **3.25 s**; repeate
 chunk count identical. Search latency was ~27–79 ms for common code queries, 41 ms for a symbol
 query and ~51 ms for a 40-line evidence read. Uvicorn's worker settled at ~79 MB working set.
 
+Measured in Phase 5.2 (181 stored files, 144 parsed, 2,145 chunks, all parsed files hashed): rescan
+with full-file hashing **2.7–5.1 s**; symbol context **204 ms** (12 items, 5,392 chars); code context
+**103 ms** (11 items, 5,404 chars); an eight-item natural-language context took **179 ms** after
+per-term recall expansion and stopword filtering. Context reads at most 60 candidate files of 1 MiB,
+hashes each once and never loads the repository.
+
 Memory guards: stream directory scans; never load a whole repo into memory; cap file size at 1 MB
 by default; cap graph responses at 500 nodes (default 150) with a "narrow your filters" state; cap
-search pages at 50 results and FTS merge fetches at 200 per mode.
+search pages at 50 results, FTS merge fetches at 200 per mode and context candidates at 60 after
+ranking (120 hits fetched).
 
 ---
 

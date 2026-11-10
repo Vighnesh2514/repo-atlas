@@ -26,6 +26,15 @@ def decode_source(source: bytes) -> str:
         return source.decode("latin-1")
 
 
+def hash_source(source: bytes) -> str:
+    """SHA-256 of the raw indexed bytes.
+
+    This is a full-file fingerprint, unlike ``code_chunks.chunk_hash`` which
+    covers only a window's text.
+    """
+    return hashlib.sha256(source).hexdigest()
+
+
 def split_chunks(text: str) -> list[tuple[int, int, str]]:
     """Return ``(start_line, end_line, text)`` windows, 1-based inclusive."""
     if not text:

@@ -5,10 +5,10 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 5.1 — Source Retrieval and Search complete.** The explorer parses source,
-> resolves local dependencies, renders a bounded NetworkX-backed architecture graph, and provides
-> repository-scoped filename, path, symbol and FTS5 source search with secure evidence reads.
-> Impact analysis and AI answers are **not implemented yet**.
+> **Status: Phase 5.2 — Context Building and Evidence Validation complete.** The explorer parses
+> source, resolves dependencies, renders a bounded architecture graph, searches code through FTS5,
+> and prepares deterministic, hash-validated evidence for a future assistant. Impact analysis and
+> AI answers are **not implemented yet**.
 
 ---
 
@@ -24,6 +24,7 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | File search | ✅ Case-insensitive search by file name or path |
 | Source search | ✅ Filename, path, AST symbol and FTS5 code search with exact snippets |
 | Secure evidence | ✅ Validated, repository-contained line ranges; stale/deleted detection |
+| Context preparation | ✅ Deterministic ranking, deduplication, hash-validated evidence, explicit budgets |
 | Visual Architecture | ✅ Interactive React Flow graph, filters, search, neighborhoods, statistics |
 | Impact Analysis | ⏳ Phase 5 |
 | AI Assistant | ⏳ Phase 6 |
@@ -109,7 +110,8 @@ tab in the explorer shows the current file's outline and searches symbols across
 clicking one jumps to its exact line range. File search matches names and paths; the search API also
 supports symbol and FTS5 source-code modes with secure line-range evidence. The **Architecture Map**
 renders the dependency graph, supports folder/language filters, search, node/edge inspection, and
-node-neighborhood expansion.
+node-neighborhood expansion. The context API ranks and validates evidence for a question without
+calling any provider.
 
 API docs: <http://127.0.0.1:8000/api/docs>
 
@@ -131,6 +133,7 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/file?path=` | Read a source file + parse metadata |
 | GET | `/repos/{id}/search?q=` | File/symbol/code search (`type`, `language`, `directory`, `page`, `page_size`) |
 | GET | `/repos/{id}/evidence?path=&start_line=&end_line=` | Validated source line range with staleness metadata |
+| POST | `/repos/{id}/context` | Ranked, deduplicated, hash-validated evidence within a context budget |
 | GET | `/repos/{id}/symbols` | `path`/`q`/`kind`/`limit` filters |
 | GET | `/repos/{id}/imports?path=` | Imports and re-exports declared by a file |
 | GET | `/repos/{id}/dependencies?path=&direction=` | Outbound/inbound edges + status summary |
@@ -178,7 +181,7 @@ repo-atlas/
 │     │  ├─ db/            # connection, session, migrations
 │     │  ├─ indexer/       # scanner, chunk indexer, parse phase, orchestration
 │     │  ├─ parsers/       # Tree-sitter adapters (Python, JS, TS/TSX)
-│     │  └─ services/      # repository, intelligence, search/evidence read models
+│     │  └─ services/      # repository, intelligence, search, evidence, context read models
 │     └─ tests/
 ├─ data/                   # Local SQLite database + caches (git-ignored)
 ├─ docs/                   # PRD, architecture, database, plan, security, phase records
@@ -198,6 +201,7 @@ repo-atlas/
 - [docs/PHASE-3-IMPLEMENTATION.md](docs/PHASE-3-IMPLEMENTATION.md) — Phase 3 build record
 - [docs/PHASE-4-IMPLEMENTATION.md](docs/PHASE-4-IMPLEMENTATION.md) — Phase 4 build record
 - [docs/PHASE-5.1-IMPLEMENTATION.md](docs/PHASE-5.1-IMPLEMENTATION.md) — Phase 5.1 build record
+- [docs/PHASE-5.2-IMPLEMENTATION.md](docs/PHASE-5.2-IMPLEMENTATION.md) — Phase 5.2 build record
 
 ## License
 
