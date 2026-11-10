@@ -1,6 +1,6 @@
 # RepoAtlas — Development Plan
 
-**Phase 4 status: complete.** See [PHASE-4-IMPLEMENTATION.md](PHASE-4-IMPLEMENTATION.md).
+**Phase 5.1 status: complete.** See [PHASE-5.1-IMPLEMENTATION.md](PHASE-5.1-IMPLEMENTATION.md).
 
 ---
 
@@ -267,6 +267,37 @@ synthetic nodes; cycle layout is not SCC-aware; layout runs synchronously instea
 
 Effort: 3–4 sessions.
 
+### Phase 5.1 — Source retrieval and search
+
+**Goal:** build the retrieval foundation before any AI: precise, repository-scoped source search and
+secure evidence reads.
+
+Tasks
+1. Populate `code_chunks` during parsing with bounded line windows; reuse FTS5 and its triggers.
+2. `GET /api/v1/repos/{id}/search` with `q`, `type=auto|all|filename|path|symbol|code`, `language`,
+   `directory`, `page`, `page_size` (plus legacy `limit`).
+3. `GET /api/v1/repos/{id}/evidence` with exact line ranges, staleness detection and 404 for deleted
+   files.
+4. Snippet generation from chunks or validated disk reads; never return absolute paths.
+5. Secret/binary exclusion, pagination caps, deterministic IDs and cross-repository isolation.
+6. Keep the Phase 2 explorer search contract working through the default `auto` mode.
+
+Gate
+- Filename, path, symbol, exact-phrase, case-insensitive and multi-keyword queries work against a
+  real imported repository.
+- Line numbers and snippets match the source; deleted/modified files are handled safely.
+- Secret and binary files never appear in code results; traversal and symlink escapes are rejected.
+- All Phase 1–4 tests pass alongside new retrieval tests; lint/type-check/build stay clean.
+
+**Status: complete (10 Nov 2026).** Delivered: chunk indexing (12-line windows, 3-line overlap),
+FTS5 token-safe query builder, five search modes plus merged `all`, secure evidence reader,
+repository filtering/pagination and 24 new tests. Verified with **173 backend tests** and **55
+frontend tests**, clean lint/type-check/build, and a real 175-file repository (1,984 chunks; 3.25 s
+rescan; 27–79 ms code queries). No migration was needed. Deviation: FTS5 is token-based, so "exact
+text" is an exact token phrase rather than a byte substring.
+
+Effort: 1–2 sessions.
+
 ### Phase 5 — Impact analysis
 
 **Goal:** "what breaks if I change this?"
@@ -290,7 +321,8 @@ Effort: 2 sessions.
 **Goal:** grounded answers with working citations.
 
 Tasks
-1. Retrieval: symbol match → FTS5 → path match → 1-hop neighbours; token budget packing.
+1. Retrieval: consume the Phase 5.1 search/evidence service (symbol → FTS5 → path → 1-hop
+   neighbours); token budget packing.
 2. Provider abstraction: `OpenAICompatibleProvider`, `OllamaProvider`; streaming via SSE.
 3. Consent flow: settings UI, pre-flight payload preview, server-side `enabled` check.
 4. Citation parsing + validation against the index; strip unknown citations; flag partial answers.

@@ -57,14 +57,15 @@ apps/api/app/
 ├── api/                 # HTTP layer only: routing, validation, serialization
 │   ├── v1/
 │   │   ├── health.py    # liveness + identity
-│   │   ├── repos.py     # import, list, scan, tree, file, search, delete
+│   │   ├── repos.py     # import, list, scan, tree, file, delete
+│   │   ├── search.py    # retrieval search + evidence (Phase 5.1)
 │   │   └── browse.py    # folder picker (directory names only)
 │   ├── router.py
 │   └── error_handlers.py
 ├── core/                # config, paths, security, logging, errors, middleware
 ├── db/                  # connection, session dependency, migrations
-├── services/            # repository CRUD, tree/search queries, file reads
-├── indexer/             # filters, streaming scanner, scan orchestration
+├── services/            # repository CRUD, tree/search queries, file reads, retrieval
+├── indexer/             # filters, streaming scanner, scan orchestration, chunk indexer
 ├── parsers/             # tree-sitter adapters per language (Phase 3)
 ├── analysis/            # import resolver, tsconfig, NetworkX graph + cache
 │   ├── resolver.py
@@ -93,6 +94,7 @@ scan ──▶ filter ──▶ classify ──▶ persist structure ──▶ p
 | **extract** | Adapters emit `ParsedSymbol` and `ParsedImport` values with 1-based spans, parameters, visibility and parent indexes. |
 | **resolve** | Module specifiers → repository-relative paths with status `resolved`/`unresolved`/`external`/`ambiguous`, confidence and a reason. |
 | **persist intelligence** | Parent-first symbol inserts, one edge per imported symbol, per-file `SAVEPOINT` isolation, 200-file keyset pages. |
+| **index chunks** | For every parsed source file, 12-line windows (3-line overlap, 4,000-char cap) are written to `code_chunks`; FTS5 triggers update `code_chunks_fts`. Files whose content matches a credential pattern are skipped. |
 | **snapshot** | Phase 4: build the in-memory NetworkX graph for the repo on demand from `files` + resolved `edges`, cache it by index generation, and serialise bounded filtered views. |
 
 **Current rescan rule:** Phase 3 still performs a full structural rescan and full re-parse. Deleting
@@ -153,7 +155,36 @@ file bytes ──▶ SourceAdapter.parse ──▶ ParseResult { symbols, import
   rows. Cycles are grouped into one residual row. Initial view focuses the most connected file at a
   readable zoom when a full fit would be under 28%; Fit shows everything (ADR-24).
 
-### 2.6 AI assistant
+### 2.6 Source retrieval and search (Phase 5.1)
+
+```
+GET /repos/{id}/search
+  type=auto      → files.name OR files.rel_path          (legacy explorer contract)
+  type=filename  → files.name
+  type=path      → files.rel_path
+  type=symbol    → symbols.name / symbols.qualname        (Phase 3 AST index)
+  type=code      → code_chunks_fts MATCH … ORDER BY bm25  (SQLite FTS5)
+  type=all       → merge + deterministic ranking
+
+GET /repos/{id}/evidence?path=&start_line=&end_line=
+  files row → resolve_within_root → size/binary checks → exact lines
+```
+
+- **Index:** `code_chunks` stores `(repo_id, file_id, start_line, end_line, text, hash)` for
+  parsed source files. Windows are 12 lines with 3-line overlap, capped at 600 chunks/file and
+  4,000 characters/chunk. FTS5 is an external-content table kept in sync by existing triggers.
+- **Secret and binary safety:** chunking refuses any file whose full text matches a credential
+  pattern; the scanner already excludes secret names, binaries and generated files.
+- **Snippets:** code hits use the stored chunk text; filename/path/symbol hits read a bounded range
+  from disk through the validated reader. Symbol spans come from the AST, so line numbers are exact.
+- **Staleness:** every stored `size_bytes`/`mtime_ns` pair is compared with the current file. Results
+  carry `stale`; evidence returns the current text with `stale=true`, and deleted files return 404.
+- **Determinism:** ordering falls back to path/line/ID; result IDs are `file:<id>:name`,
+  `file:<id>:path`, `symbol:<id>` and `chunk:<id>`, stable within an index generation.
+- **Limits:** pages are capped at 50 results; `type=all` fetches at most 200 hits per mode and
+  200 merged results, reporting `limited`/`total_is_exact`.
+
+### 2.7 AI assistant
 
 ```
 question ──▶ query planner ──▶ local retrieval (FTS5 + symbols + paths)
@@ -187,7 +218,8 @@ POST   /api/v1/repos/{id}/index      full indexing: structure + parse (202)     
 GET    /api/v1/repos/{id}/index      latest run + parse progress counters          (Phase 3)
 GET    /api/v1/repos/{id}/tree       one directory level                            (Phase 2)
 GET    /api/v1/repos/{id}/file       read a source file + parse metadata            (Phase 3)
-GET    /api/v1/repos/{id}/search     file-name/path search                          (Phase 2)
+GET    /api/v1/repos/{id}/search     filename/path/symbol/code search + paging        (Phase 5.1)
+GET    /api/v1/repos/{id}/evidence  validated source line range + stale metadata     (Phase 5.1)
 GET    /api/v1/fs/roots              local drives + home                            (Phase 2)
 GET    /api/v1/fs/directories        folder names only (picker)                     (Phase 2)
 GET    /api/v1/repos/{id}/symbols    symbols filtered by path/q/kind                (Phase 3)
@@ -435,6 +467,18 @@ on the main thread — with the enforced 150-node default, a Web Worker is unnec
 ADR-7's worker detail; revisit if the cap grows).
 **Cost:** not a full Sugiyama/SCC layout; very dense graphs still require zooming and filtering.
 
+### ADR-25 — Reuse `code_chunks` + FTS5 for source retrieval
+
+**Decision:** populate the existing Phase 0 `code_chunks` table with bounded 12-line windows
+(3-line overlap) during parsing and query it through the existing FTS5 external-content table. No
+second index, no embeddings and no new migration.
+**Why:** the schema and triggers were already designed for retrieval (ADR-9); chunk windows keep
+line spans accurate without duplicating whole files, and BM25 provides deterministic ranking. The
+same query service also reads `files` and `symbols`, so filename/path/symbol search reuses existing
+indexes.
+**Cost:** FTS5 tokenization normalizes punctuation and underscores, so "exact text" means an exact
+token phrase rather than a byte-for-byte substring; chunk results may overlap by three lines.
+
 ---
 
 ## 5. Performance budget
@@ -462,8 +506,14 @@ graph build ~0.45–1.7 s depending on load; cached overview **22–36 ms** (236
 ~60 ms; statistics ~42 ms. The overview is limited to 150 nodes (20 files omitted, reported in meta).
 The cached Uvicorn process held ~19 MB idle beside the ~78 MB Next server.
 
-Memory guards: stream Directory scans; never load a whole repo into memory; cap file size at 1 MB
-by default; cap graph response at 5,000 nodes with a "narrow your filters" state.
+Measured in Phase 5.1 (175 stored files, 140 parsed source files): **1,984 chunks** indexed (FTS row
+count matches). A full structure + parse + chunk rescan took **3.25 s**; repeated rescans kept the
+chunk count identical. Search latency was ~27–79 ms for common code queries, 41 ms for a symbol
+query and ~51 ms for a 40-line evidence read. Uvicorn's worker settled at ~79 MB working set.
+
+Memory guards: stream directory scans; never load a whole repo into memory; cap file size at 1 MB
+by default; cap graph responses at 500 nodes (default 150) with a "narrow your filters" state; cap
+search pages at 50 results and FTS merge fetches at 200 per mode.
 
 ---
 

@@ -5,9 +5,10 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 4 — Interactive Architecture complete.** The explorer parses source, resolves local
-> dependencies, and renders a bounded, filterable NetworkX-backed graph in React Flow with node
-> details, neighborhoods and statistics. Impact analysis and AI answers are **not implemented yet**.
+> **Status: Phase 5.1 — Source Retrieval and Search complete.** The explorer parses source,
+> resolves local dependencies, renders a bounded NetworkX-backed architecture graph, and provides
+> repository-scoped filename, path, symbol and FTS5 source search with secure evidence reads.
+> Impact analysis and AI answers are **not implemented yet**.
 
 ---
 
@@ -21,6 +22,8 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Symbol navigation | ✅ Outline, nested methods, repo-wide symbol search, jump-to-line highlight |
 | Dependency resolution | ✅ Relative/package imports, tsconfig aliases, Python modules, explicit statuses |
 | File search | ✅ Case-insensitive search by file name or path |
+| Source search | ✅ Filename, path, AST symbol and FTS5 code search with exact snippets |
+| Secure evidence | ✅ Validated, repository-contained line ranges; stale/deleted detection |
 | Visual Architecture | ✅ Interactive React Flow graph, filters, search, neighborhoods, statistics |
 | Impact Analysis | ⏳ Phase 5 |
 | AI Assistant | ⏳ Phase 6 |
@@ -103,8 +106,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1
 
 Open <http://127.0.0.1:3000>, go to **Repositories**, import a folder, then open it. The **Symbols**
 tab in the explorer shows the current file's outline and searches symbols across the repository;
-clicking one jumps to its exact line range. The **Architecture Map** renders the dependency graph,
-supports folder/language filters, search, node/edge inspection, and node-neighborhood expansion.
+clicking one jumps to its exact line range. File search matches names and paths; the search API also
+supports symbol and FTS5 source-code modes with secure line-range evidence. The **Architecture Map**
+renders the dependency graph, supports folder/language filters, search, node/edge inspection, and
+node-neighborhood expansion.
 
 API docs: <http://127.0.0.1:8000/api/docs>
 
@@ -124,7 +129,8 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/index` | Latest run with structure and parse progress |
 | GET | `/repos/{id}/tree?path=` | One directory level |
 | GET | `/repos/{id}/file?path=` | Read a source file + parse metadata |
-| GET | `/repos/{id}/search?q=` | File-name/path search |
+| GET | `/repos/{id}/search?q=` | File/symbol/code search (`type`, `language`, `directory`, `page`, `page_size`) |
+| GET | `/repos/{id}/evidence?path=&start_line=&end_line=` | Validated source line range with staleness metadata |
 | GET | `/repos/{id}/symbols` | `path`/`q`/`kind`/`limit` filters |
 | GET | `/repos/{id}/imports?path=` | Imports and re-exports declared by a file |
 | GET | `/repos/{id}/dependencies?path=&direction=` | Outbound/inbound edges + status summary |
@@ -170,9 +176,9 @@ repo-atlas/
 │     │  ├─ analysis/      # import resolver, tsconfig, NetworkX graph
 │     │  ├─ core/          # config, paths, security, logging
 │     │  ├─ db/            # connection, session, migrations
-│     │  ├─ indexer/       # scanner, parse phase, orchestration
+│     │  ├─ indexer/       # scanner, chunk indexer, parse phase, orchestration
 │     │  ├─ parsers/       # Tree-sitter adapters (Python, JS, TS/TSX)
-│     │  └─ services/      # repository + intelligence read models
+│     │  └─ services/      # repository, intelligence, search/evidence read models
 │     └─ tests/
 ├─ data/                   # Local SQLite database + caches (git-ignored)
 ├─ docs/                   # PRD, architecture, database, plan, security, phase records
@@ -191,6 +197,7 @@ repo-atlas/
 - [docs/PHASE-2-IMPLEMENTATION.md](docs/PHASE-2-IMPLEMENTATION.md) — Phase 2 build record
 - [docs/PHASE-3-IMPLEMENTATION.md](docs/PHASE-3-IMPLEMENTATION.md) — Phase 3 build record
 - [docs/PHASE-4-IMPLEMENTATION.md](docs/PHASE-4-IMPLEMENTATION.md) — Phase 4 build record
+- [docs/PHASE-5.1-IMPLEMENTATION.md](docs/PHASE-5.1-IMPLEMENTATION.md) — Phase 5.1 build record
 
 ## License
 

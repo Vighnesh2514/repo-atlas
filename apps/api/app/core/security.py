@@ -88,7 +88,15 @@ def is_secret_dir(name: str) -> bool:
 
 def looks_like_secret_text(head: str) -> bool:
     """Content guard applied before serving a file to the browser."""
-    if not head:
+    return contains_secret_patterns(head[:16_384] if head else "")
+
+
+def contains_secret_patterns(text: str) -> bool:
+    """Scan text for credential-shaped content.
+
+    Used with the full indexed source during chunking (bounded by the file-size
+    cap) and with a bounded sample when serving files.
+    """
+    if not text:
         return False
-    sample = head[:16_384]
-    return any(pattern.search(sample) for pattern in _SECRET_CONTENT_PATTERNS)
+    return any(pattern.search(text) for pattern in _SECRET_CONTENT_PATTERNS)

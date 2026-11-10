@@ -130,6 +130,27 @@ dropped, secret patterns are redacted again, and only the packed window (not who
 - The UI labels statistics as **static analysis** and states that import edges are not verified
   function calls.
 
+### 3.4 Source retrieval and evidence (Phase 5.1)
+
+- Search is repository-scoped: every query begins with a repository lookup and filters on
+  `repo_id`; cross-repository paths return 404.
+- `type` is a closed enum; `q`/`language`/`directory` are length-bounded; `page`/`page_size` are
+  range-checked (1–50 per page). Unknown repositories return 404, invalid enum values return 422.
+- Filename/path/symbol matching uses parameterised `LIKE` with `\`, `%` and `_` escaped, so user text
+  cannot become a wildcard or SQL fragment. FTS5 input is reduced to alphanumeric tokens, each quoted,
+  so FTS operators cannot be injected.
+- Evidence paths are normalized and `realpath`'d inside the repository root; `..`, absolute paths and
+  Windows drive prefixes are rejected. Symlink/junction escapes are rejected by the same
+  `resolve_within_root` check used by the file viewer.
+- Reads are capped at `MAX_FILE_BYTES` while reading, and binary content is refused before decoding.
+- Secret names are excluded by the scanner. Files whose **full text** matches a credential pattern
+  are never chunked, so they cannot appear in code results; an evidence range whose selected lines
+  match a pattern returns `403 sensitive_file`.
+- Deleted files return 404 for evidence; modified files return current text with `stale=true`; search
+  results carry `stale` computed from `size_bytes` + `mtime_ns` rather than trusting stored paths.
+- Responses contain repository-relative paths only. Snippets are capped at 1,600 characters and
+  evidence ranges at 500 lines.
+
 ---
 
 ## 4. Network egress
@@ -225,3 +246,9 @@ Repository content is **data, never instructions**.
    map as a call graph.
 10. Graph overviews are bounded by node/edge limits. Files may be omitted from the drawn view (with
     explicit metadata); statistics always describe the full repository.
+11. FTS5 search is token-based, not a byte-for-byte substring match: punctuation and underscores are
+    token separators, and very common tokens can make BM25 ranking less discriminating.
+12. Staleness uses `size_bytes` + `mtime_ns`; a modified file that preserves both is not detected.
+13. Chunks overlap by three lines, so adjacent code results can describe the same region. Secret
+    scanning is pattern-based and refuses whole files from indexing when a pattern matches; it does
+    not redact indexed values.

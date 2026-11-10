@@ -18,6 +18,7 @@ from app.analysis.resolver import ImportResolver, Resolution
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.paths import resolve_within_root
+from app.indexer.chunks import index_code_chunks
 from app.parsers.base import ParsedImport, ParsedSymbol
 from app.parsers.engine import parse_source
 
@@ -37,6 +38,7 @@ class IntelligenceStats:
     symbols: int = 0
     imports: int = 0
     dependencies_resolved: int = 0
+    chunks: int = 0
 
     @property
     def files_processed(self) -> int:
@@ -148,6 +150,9 @@ def _parse_file(
 
     result = parse_source(language, source)
     duration_ms = int((time.perf_counter() - started) * 1000)
+    stats.chunks += index_code_chunks(
+        connection, repo_id=repo_id, file_id=file_id, source=source
+    )
     if result.error is not None:
         _mark_file(connection, file_id, "failed", result.error, 0, 0, duration_ms)
         stats.files_failed += 1

@@ -193,6 +193,7 @@ def _run_scan(repo_id: int, run_id: int, settings: Settings) -> None:
                     "files_parse_failed": intelligence.files_failed,
                     "symbols": intelligence.symbols,
                     "imports": intelligence.imports,
+                    "chunks": intelligence.chunks,
                 },
             )
         except Exception as exc:

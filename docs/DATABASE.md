@@ -464,7 +464,9 @@ ORDER BY score
 LIMIT 20;
 ```
 
-Query strings are escaped as FTS5 phrases (`"..."`) to prevent syntax errors from user input.
+Query strings are tokenized to alphanumeric words, each quoted and prefix-matched (`"token"*`), or
+joined as a quoted phrase when the user supplies surrounding quotes. Quoting prevents FTS5 keywords
+(`AND`, `OR`, `NOT`, `NEAR`) from being interpreted as operators. All values are parameterised.
 
 ### 4.6 Graph payload (filtered, compact)
 
@@ -490,7 +492,7 @@ LIMIT ?;
 ```
 
 Substring search cannot use `idx_files_name`, but on a 50k-file repository the scan is cheap and
-bounded by `LIMIT`. Code-content search (FTS5 over `code_chunks`) remains Phase 6.
+bounded by `LIMIT`. Code-content search is implemented in Phase 5.1 over `code_chunks` (see §4.11).
 
 ### 4.8 Symbols for a file / by name (Phase 3)
 
@@ -561,6 +563,41 @@ GROUP BY status;
 Degrees, weak components, isolated files, top inbound/outbound lists and neighborhoods are computed
 in NetworkX over the cached `DiGraph`; SQLite remains authoritative. The cache key is
 `(database file, repo_id, index_generation)`, so a completed index run invalidates it.
+
+### 4.11 Source retrieval (Phase 5.1)
+
+Phase 5.1 adds **no schema**: it populates the existing `code_chunks` table during parsing and
+queries it through `code_chunks_fts`.
+
+```sql
+-- Chunk write (one row per 12-line window; triggers sync FTS5)
+INSERT INTO code_chunks (
+    repo_id, file_id, symbol_id, start_line, end_line, text,
+    token_estimate, chunk_hash
+) VALUES (?, ?, NULL, ?, ?, ?, ?, ?);
+
+-- Code search (FTS5 BM25, repository scoped)
+SELECT c.id, c.file_id, c.start_line, c.end_line, c.text,
+       f.rel_path, f.name, f.language, f.size_bytes, f.mtime_ns,
+       bm25(code_chunks_fts) AS bm
+FROM code_chunks_fts
+JOIN code_chunks c ON c.id = code_chunks_fts.rowid
+JOIN files f       ON f.id = c.file_id
+WHERE code_chunks_fts MATCH ?
+  AND c.repo_id = ?
+  AND (? IS NULL OR f.language = ? COLLATE NOCASE)
+  AND (? = '' OR f.rel_path = ? OR f.rel_path LIKE ? ESCAPE '\')
+ORDER BY bm, f.rel_path COLLATE NOCASE, c.start_line, c.id
+LIMIT ? OFFSET ?;
+```
+
+Symbol search reuses `idx_symbols_name`/`idx_symbols_qual`; filename/path search reuses the `files`
+table. Search results carry `file_id`, `rel_path`, chunk/symbol spans and `size_bytes`/`mtime_ns`, so
+the reader can validate freshness without trusting stored paths alone.
+
+`code_chunks` is deleted per file before re-insert (and cascades on file deletion), so repeated
+scans cannot duplicate chunks. Files whose full content matches a credential pattern are never
+chunked. No absolute path is stored or returned.
 
 ---
 

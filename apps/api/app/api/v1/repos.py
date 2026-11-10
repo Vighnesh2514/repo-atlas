@@ -114,19 +114,6 @@ class FileContentResponse(BaseModel):
     import_count: int
 
 
-class SearchResultResponse(BaseModel):
-    name: str
-    path: str
-    size_bytes: int
-    language: str | None
-
-
-class SearchResponse(BaseModel):
-    query: str
-    total: int
-    results: list[SearchResultResponse]
-
-
 @router.post("", response_model=RepositoryResponse, status_code=201, summary="Register a local repository")
 def create_repository(
     payload: CreateRepositoryRequest,
@@ -210,14 +197,3 @@ def get_file(
     repository = repo_service.get_repository_row(connection, repo_id)
     file_row = repo_service.get_file_row(connection, repo_id, path)
     return repo_service.read_file(request.app.state.settings, repository, file_row)
-
-
-@router.get("/{repo_id}/search", response_model=SearchResponse, summary="Search files by name or path")
-def search_files(
-    repo_id: int,
-    q: str = Query(min_length=1, max_length=200),
-    limit: int = Query(default=20, ge=1, le=50),
-    connection: sqlite3.Connection = Depends(get_db),
-) -> dict[str, object]:
-    results = repo_service.search_files(connection, repo_id, q, limit)
-    return {"query": q, "total": len(results), "results": results}
