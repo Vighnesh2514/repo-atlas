@@ -5,9 +5,9 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 3 — Code Intelligence complete.** Python, JavaScript, TypeScript and TSX are parsed
-> into classes, functions, methods, variables, imports and dependency edges. Dependency graphs, impact
-> analysis and AI answers are **not implemented yet** and are labelled as such in the UI.
+> **Status: Phase 4 — Interactive Architecture complete.** The explorer parses source, resolves local
+> dependencies, and renders a bounded, filterable NetworkX-backed graph in React Flow with node
+> details, neighborhoods and statistics. Impact analysis and AI answers are **not implemented yet**.
 
 ---
 
@@ -21,7 +21,7 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Symbol navigation | ✅ Outline, nested methods, repo-wide symbol search, jump-to-line highlight |
 | Dependency resolution | ✅ Relative/package imports, tsconfig aliases, Python modules, explicit statuses |
 | File search | ✅ Case-insensitive search by file name or path |
-| Visual Architecture (graph) | ⏳ Phase 4 |
+| Visual Architecture | ✅ Interactive React Flow graph, filters, search, neighborhoods, statistics |
 | Impact Analysis | ⏳ Phase 5 |
 | AI Assistant | ⏳ Phase 6 |
 
@@ -38,7 +38,7 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 Tailwind CSS 4.3.5, `prism-react-renderer` 2.4.1, React Flow (`@xyflow/react` 12.12.1, Phase 4),
 Vitest 5.1.0
 **Backend** — Python 3.14, FastAPI 0.162.2, Pydantic 2.14.3, Uvicorn 0.54.0, SQLite 3.50.4,
-**Tree-sitter 0.26.1** + **tree-sitter-language-pack 1.25.0**
+**Tree-sitter 0.26.1** + **tree-sitter-language-pack 1.25.0**, **NetworkX 3.7** (computed graph view)
 
 ## Requirements
 
@@ -77,6 +77,10 @@ Copy-Item apps\web\.env.example apps\web\.env.local
 | `REPO_ATLAS_MAX_FILES` | `apps/api/.env` | `50000` | Files stored per repository |
 | `REPO_ATLAS_MAX_DEPTH` | `apps/api/.env` | `32` | Directory recursion depth |
 | `REPO_ATLAS_EXCLUDE_DIRS` | `apps/api/.env` | — | Extra folder names to exclude |
+| `REPO_ATLAS_GRAPH_MAX_NODES` | `apps/api/.env` | `150` | Overview node limit |
+| `REPO_ATLAS_GRAPH_MAX_EDGES` | `apps/api/.env` | `300` | Overview edge limit |
+| `REPO_ATLAS_GRAPH_NEIGHBORHOOD_NODES` | `apps/api/.env` | `50` | Neighborhood node limit |
+| `REPO_ATLAS_GRAPH_NEIGHBORHOOD_EDGES` | `apps/api/.env` | `100` | Neighborhood edge limit |
 
 ## Run
 
@@ -99,7 +103,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1
 
 Open <http://127.0.0.1:3000>, go to **Repositories**, import a folder, then open it. The **Symbols**
 tab in the explorer shows the current file's outline and searches symbols across the repository;
-clicking one jumps to its exact line range.
+clicking one jumps to its exact line range. The **Architecture Map** renders the dependency graph,
+supports folder/language filters, search, node/edge inspection, and node-neighborhood expansion.
 
 API docs: <http://127.0.0.1:8000/api/docs>
 
@@ -124,6 +129,13 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/imports?path=` | Imports and re-exports declared by a file |
 | GET | `/repos/{id}/dependencies?path=&direction=` | Outbound/inbound edges + status summary |
 | GET | `/repos/{id}/intelligence` | Parsing statistics, errors, latest run |
+| GET | `/repos/{id}/graph` | Bounded graph overview + statistics (`directory`, `language`, `ext`, `q`, `max_nodes`, `max_edges`) |
+| GET | `/repos/{id}/graph/statistics` | NetworkX-derived statistics |
+| GET | `/repos/{id}/graph/nodes` | Paged nodes with filters |
+| GET | `/repos/{id}/graph/edges` | Paged resolved edges |
+| GET | `/repos/{id}/graph/search?q=` | Node search |
+| GET | `/repos/{id}/graph/nodes/{file_id}` | Node details, incoming/outgoing lists |
+| GET | `/repos/{id}/graph/neighborhood` | Selected node neighborhood (`file_id`, `depth`, `direction`) |
 | GET | `/fs/roots`, `/fs/directories` | Folder-picker listing (directory names only) |
 
 `POST/GET /repos/{id}/scan` remain as hidden aliases for the Phase 2 frontend contract.
@@ -155,7 +167,7 @@ repo-atlas/
 │  └─ api/                 # FastAPI backend
 │     ├─ app/
 │     │  ├─ api/           # versioned routers
-│     │  ├─ analysis/      # import resolver + tsconfig
+│     │  ├─ analysis/      # import resolver, tsconfig, NetworkX graph
 │     │  ├─ core/          # config, paths, security, logging
 │     │  ├─ db/            # connection, session, migrations
 │     │  ├─ indexer/       # scanner, parse phase, orchestration
@@ -178,6 +190,7 @@ repo-atlas/
 - [docs/PHASE-1-IMPLEMENTATION.md](docs/PHASE-1-IMPLEMENTATION.md) — Phase 1 build record
 - [docs/PHASE-2-IMPLEMENTATION.md](docs/PHASE-2-IMPLEMENTATION.md) — Phase 2 build record
 - [docs/PHASE-3-IMPLEMENTATION.md](docs/PHASE-3-IMPLEMENTATION.md) — Phase 3 build record
+- [docs/PHASE-4-IMPLEMENTATION.md](docs/PHASE-4-IMPLEMENTATION.md) — Phase 4 build record
 
 ## License
 

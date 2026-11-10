@@ -532,6 +532,36 @@ WHERE repo_id = ? AND kind IN ('imports', 're_exports')
 GROUP BY status;
 ```
 
+### 4.10 Graph view queries (Phase 4)
+
+Phase 4 adds **no schema**. The graph is derived from `files` and `edges`:
+
+```sql
+-- Nodes (all repository files)
+SELECT id, name, rel_path, dir_path, ext, language, symbol_count,
+       import_count, parse_status, size_bytes
+FROM files
+WHERE repo_id = ?
+ORDER BY rel_path COLLATE NOCASE;
+
+-- Resolved local edges (declarations grouped in Python by src/dst)
+SELECT id, src_file_id, dst_file_id, kind, target_specifier, imported_name,
+       alias, import_type, is_type_only, status, confidence, resolution,
+       reason, line
+FROM edges
+WHERE repo_id = ? AND kind IN ('imports', 're_exports')
+ORDER BY src_file_id, line, id;
+
+-- Non-resolved counts for node badges/statistics
+SELECT status, COUNT(*) FROM edges
+WHERE repo_id = ? AND kind IN ('imports', 're_exports')
+GROUP BY status;
+```
+
+Degrees, weak components, isolated files, top inbound/outbound lists and neighborhoods are computed
+in NetworkX over the cached `DiGraph`; SQLite remains authoritative. The cache key is
+`(database file, repo_id, index_generation)`, so a completed index run invalidates it.
+
 ---
 
 ## 5. Migrations
@@ -554,6 +584,9 @@ symbols and edges, so intelligence results cannot be duplicated across rescans. 
 back only its own savepoint and is recorded with `parse_status='failed'` and a `parse_error`.
 The hash-based rules below are the incremental target; `files.content_hash` is present but not yet
 populated.
+
+**Phase 4:** no rows are written for the graph. `repos.index_generation` is bumped at the end of a
+successful run and keys the in-memory NetworkX cache; repository deletion explicitly invalidates it.
 
 | Event | Behaviour (Phase 3 target) |
 | --- | --- |

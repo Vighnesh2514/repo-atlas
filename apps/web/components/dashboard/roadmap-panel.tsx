@@ -3,15 +3,10 @@ import { Panel } from "@/components/ui/panel";
 
 const roadmap = [
   {
-    phase: "Phase 3",
-    title: "Code intelligence",
-    detail: "AST symbols, imports, and dependency resolution.",
-    delivered: true,
-  },
-  {
     phase: "Phase 4",
     title: "Architecture map",
-    detail: "Interactive dependency graph with filters.",
+    detail: "Interactive dependency graph with filters and neighborhoods.",
+    delivered: true,
   },
   {
     phase: "Phase 5",
@@ -30,7 +25,7 @@ export function RoadmapPanel() {
     <Panel className="overflow-hidden">
       <div className="border-b border-line px-5 py-4">
         <h2 className="text-sm font-medium text-ink">Build roadmap</h2>
-        <p className="mt-0.5 text-[11px] text-ink-faint">Phase 3 is the newest phase</p>
+        <p className="mt-0.5 text-[11px] text-ink-faint">Phase 4 is the newest phase</p>
       </div>
       <ul className="divide-y divide-line">
         {roadmap.map((item) => (

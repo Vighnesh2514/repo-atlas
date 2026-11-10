@@ -1,6 +1,6 @@
 # RepoAtlas — Development Plan
 
-**Phase 3 status: complete.** See [PHASE-3-IMPLEMENTATION.md](PHASE-3-IMPLEMENTATION.md).
+**Phase 4 status: complete.** See [PHASE-4-IMPLEMENTATION.md](PHASE-4-IMPLEMENTATION.md).
 
 ---
 
@@ -251,6 +251,19 @@ Gate
 - 1,000-node graph loads in < 2 s and pans at ≥30 fps on this machine.
 - Clicking a node shows correct relationships (verified against `edges` for 5 sampled nodes).
 - Filters change node/edge counts consistently with the API response.
+
+**Status: complete (10 Nov 2026).** Delivered: NetworkX graph engine with generation-keyed cache,
+seven graph endpoints, bounded overviews/neighborhoods with explicit limit metadata, deterministic
+wrapped layered layout, React Flow map with filters/search/zoom/fit/reset, node and edge inspectors,
+statistics, unresolved-info toggle and Code Explorer links. Verified with **149 backend tests,
+55 frontend tests**, clean lint/type-check/build, and a real 170-file graph (150 nodes / 275 edges
+drawn, 405 resolved declarations, ~450 ms first build). Deviations from the plan: per-file-pair
+aggregated edges instead of one edge per declaration; external/unresolved shown as metadata, not
+synthetic nodes; cycle layout is not SCC-aware; layout runs synchronously instead of in a Web Worker
+(the 150-node cap makes it unnecessary); no graph persistence/background warmup. The
+"1,000-node / 30 fps" gate was **not exercised** because the default and hard overview caps are
+150/500 nodes on this machine; sizing is documented in
+[PHASE-4-IMPLEMENTATION.md](PHASE-4-IMPLEMENTATION.md) §9.
 
 Effort: 3–4 sessions.
 

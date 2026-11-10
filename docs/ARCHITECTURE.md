@@ -39,7 +39,7 @@ talks to one origin, cookies/CSRF stay simple, and no CORS configuration is need
 | `app/` | App Router routes: `/` (repos), `/r/[repoId]` (workspace), `/r/[repoId]/graph`, `/r/[repoId]/impact`, `/r/[repoId]/ask` |
 | `components/tree/` | Virtualized, lazily loaded file tree |
 | `components/code/` | Read-only code viewer with line anchors and highlighting |
-| `components/graph/` | React Flow canvas, custom nodes/edges, filter bar, inspector panel |
+| `components/architecture/` | React Flow canvas, file nodes, graph details, statistics panel |
 | `components/ask/` | Chat surface, citation cards |
 | `components/ui/` | Design-system primitives (buttons, panels, tabs, badges, dialogs) |
 | `lib/api/` | Typed fetch client; single place where endpoints are declared |
@@ -66,7 +66,11 @@ apps/api/app/
 ├── services/            # repository CRUD, tree/search queries, file reads
 ├── indexer/             # filters, streaming scanner, scan orchestration
 ├── parsers/             # tree-sitter adapters per language (Phase 3)
-├── analysis/            # import resolution, graph, impact (Phase 3-5)
+├── analysis/            # import resolver, tsconfig, NetworkX graph + cache
+│   ├── resolver.py
+│   ├── tsconfig.py
+│   ├── graph.py
+│   └── graph_cache.py
 └── ai/                  # retrieval, prompt assembly, providers (Phase 6)
 ```
 
@@ -89,7 +93,7 @@ scan ──▶ filter ──▶ classify ──▶ persist structure ──▶ p
 | **extract** | Adapters emit `ParsedSymbol` and `ParsedImport` values with 1-based spans, parameters, visibility and parent indexes. |
 | **resolve** | Module specifiers → repository-relative paths with status `resolved`/`unresolved`/`external`/`ambiguous`, confidence and a reason. |
 | **persist intelligence** | Parent-first symbol inserts, one edge per imported symbol, per-file `SAVEPOINT` isolation, 200-file keyset pages. |
-| **snapshot** | Phase 4: build the in-memory NetworkX graph for the repo on demand. |
+| **snapshot** | Phase 4: build the in-memory NetworkX graph for the repo on demand from `files` + resolved `edges`, cache it by index generation, and serialise bounded filtered views. |
 
 **Current rescan rule:** Phase 3 still performs a full structural rescan and full re-parse. Deleting
 file rows cascades symbols and edges, so a rebuild cannot duplicate them. Hash-based incremental
@@ -134,11 +138,20 @@ file bytes ──▶ SourceAdapter.parse ──▶ ParseResult { symbols, import
 
 ### 2.5 Graph model
 
-- **Nodes:** files (primary). Symbols are shown inside a node's inspector; symbol-level graphs are a
-  post-MVP toggle.
-- **Edges:** `imports` (file → file), plus optional `imports_symbol`, `extends`, `implements`.
-- **Storage:** rows in `edges`; NetworkX is a **computed view**, not a datastore.
-- **Layout:** deterministic, computed client-side (ADR-7).
+- **Nodes:** repository files. Each carries path/extension/language, symbol/import counts, parse
+  status, size, external/unresolved/ambiguous declaration counters, and computed in/out degree.
+- **Edges:** resolved local imports, aggregated per ordered file pair. Each edge keeps the list of
+  import declarations (module, imported symbol, type, type-only flag, line, confidence, resolution,
+  reason). External, unresolved and ambiguous declarations are **not drawn**; they remain in node
+  counters, detail lists and statistics.
+- **Storage:** rows in `files`/`edges`; NetworkX is a **computed view**, never persisted (ADR-5).
+- **Cache:** one immutable graph per `(database file, repo id, index_generation)`. A completed scan
+  bumps the generation, so the next request rebuilds; repository deletion invalidates explicitly.
+- **Limits:** overview defaults 150 nodes/300 edges; neighborhood defaults 50/100. Responses always
+  include totals, omitted counts, effective limits and a narrowing suggestion (ADR-23).
+- **Layout:** deterministic layered top-down layout computed client-side; wide layers wrap into
+  rows. Cycles are grouped into one residual row. Initial view focuses the most connected file at a
+  readable zoom when a full fit would be under 28%; Fit shows everything (ADR-24).
 
 ### 2.6 AI assistant
 
@@ -181,8 +194,14 @@ GET    /api/v1/repos/{id}/symbols    symbols filtered by path/q/kind            
 GET    /api/v1/repos/{id}/imports    imports/re-exports for a file                 (Phase 3)
 GET    /api/v1/repos/{id}/dependencies outbound/inbound edges + status summary     (Phase 3)
 GET    /api/v1/repos/{id}/intelligence statistics, parse errors, last run          (Phase 3)
-GET    /api/v1/repos/{id}/graph      nodes + edges (paged/filtered)                 (Phase 4)
-GET    /api/v1/repos/{id}/impact     inbound dependents + confidence                (Phase 5)
+GET    /api/v1/repos/{id}/graph      bounded overview + statistics + limit meta       (Phase 4)
+GET    /api/v1/repos/{id}/graph/statistics  NetworkX statistics                         (Phase 4)
+GET    /api/v1/repos/{id}/graph/nodes paged/filterable nodes                            (Phase 4)
+GET    /api/v1/repos/{id}/graph/edges paged resolved edges                              (Phase 4)
+GET    /api/v1/repos/{id}/graph/search node name/path search                            (Phase 4)
+GET    /api/v1/repos/{id}/graph/nodes/{file_id} node + in/out relationships             (Phase 4)
+GET    /api/v1/repos/{id}/graph/neighborhood selected node neighborhood                 (Phase 4)
+GET    /api/v1/repos/{id}/impact     inbound dependents + confidence                    (Phase 5)
 POST   /api/v1/repos/{id}/ask        SSE stream of answer tokens + citations        (Phase 6)
 ```
 
@@ -375,6 +394,47 @@ project markers, and parents of top-level packages.
 Phase 3 verification).
 **Cost:** unusual layouts can still be misclassified; ambiguity is reported rather than guessed.
 
+### ADR-21 — Graph as a cached NetworkX view over SQLite
+
+**Decision:** build a `networkx.DiGraph` from `files` + resolved `edges`, cache one graph per
+`(database, repo, index_generation)`, and invalidate by generation/deletion. SQLite stays the only
+source of truth.
+**Why:** NetworkX gives degrees, components and neighborhood BFS without a second datastore, and the
+generation key makes staleness impossible after a scan. One cached graph respects the 8 GB budget;
+subsequent UI interactions reuse it instead of rebuilding.
+**Cost:** the first request after indexing pays a build (~450 ms for 170 files); switching repos
+evicts the previous graph.
+
+### ADR-22 — Draw only resolved local imports; aggregate by file pair
+
+**Decision:** normal edges are `status='resolved'` file→file imports, collapsed per ordered pair with
+nested declarations. External/unresolved/ambiguous declarations are exposed as counters, detail
+lists and statistics only.
+**Why:** drawing unresolved or external imports would require synthetic nodes and imply relationships
+that do not exist. Aggregating pairs keeps a 275-edge repository readable in React Flow while
+preserving per-import detail (type, symbol, confidence, reason) on selection.
+**Cost:** edge counts are file pairs, not declarations; both numbers are reported explicitly.
+
+### ADR-23 — Bounded views with explicit limit metadata
+
+**Decision:** overview and neighborhood are capped (150/300 and 50/100 by default, configurable);
+truncation is deterministic by degree/path and always reported with total/omitted counts, effective
+limits and a narrowing suggestion.
+**Why:** never load an unlimited graph into an 8 GB browser. Silent truncation would make the
+visualisation misleading; explicit metadata lets the UI explain what is hidden.
+**Cost:** users must filter or expand to see omitted nodes; the UI surfaces this rather than hiding it.
+
+### ADR-24 — Deterministic layered layout with wrapping
+
+**Decision:** compute a top-down layered layout in the browser from resolved edges; wrap layers wider
+than 10 nodes into rows; group cyclic nodes in one residual row; open at a readable zoom focused on
+the most connected file when a full fit would be illegible.
+**Why:** a stable, reproducible layout avoids server CPU and jumpy re-layouts; wrapping keeps the
+aspect ratio usable at 150 nodes. The full Fit view remains available. The layout runs synchronously
+on the main thread — with the enforced 150-node default, a Web Worker is unnecessary (this refines
+ADR-7's worker detail; revisit if the cap grows).
+**Cost:** not a full Sugiyama/SCC layout; very dense graphs still require zooming and filtering.
+
 ---
 
 ## 5. Performance budget
@@ -396,6 +456,11 @@ Measured in Phase 3: this repository (156 stored files, 123 parsed Python/TS/TSX
 1,165 symbols and 668 import declarations in **529 ms** end to end; the API process settled at ~37 MB
 working set. Parsing is CPU-bound but fast enough that a full re-parse per scan is acceptable at this
 scale.
+
+Measured in Phase 4 (170 files, 275 resolved file pairs, 405 resolved import declarations): first
+graph build ~0.45–1.7 s depending on load; cached overview **22–36 ms** (236 KB payload); neighborhood
+~60 ms; statistics ~42 ms. The overview is limited to 150 nodes (20 files omitted, reported in meta).
+The cached Uvicorn process held ~19 MB idle beside the ~78 MB Next server.
 
 Memory guards: stream Directory scans; never load a whole repo into memory; cap file size at 1 MB
 by default; cap graph response at 5,000 nodes with a "narrow your filters" state.

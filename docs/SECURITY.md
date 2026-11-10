@@ -116,6 +116,20 @@ dropped, secret patterns are redacted again, and only the packed window (not who
   `tsconfig/jsconfig`. It never opens an arbitrary path and rejects `../` candidates.
 - Per-file budgets (5,000 symbols, 2,000 imports) prevent pathological files from exhausting memory.
 
+### 3.3 Architecture graph (Phase 4)
+
+- The graph API returns **repository-relative paths only** (`rel_path`), never absolute filesystem
+  paths or the repository root.
+- No new filesystem access: graph data comes entirely from rows already admitted by the scanner.
+- Only resolved local imports become edges. External/unresolved/ambiguous declarations are exposed as
+  counts and declaration details; no target is invented.
+- Every graph response is bounded (overview 150 nodes/300 edges, neighborhood 50/100 by default) and
+  reports truncation metadata, limiting memory and browser exposure for large repositories.
+- Filter parameters are validated (`directory` rejects absolute paths and traversal, `ext` is
+  normalised, limits are range-checked); unknown repositories/nodes return 404.
+- The UI labels statistics as **static analysis** and states that import edges are not verified
+  function calls.
+
 ---
 
 ## 4. Network egress
@@ -207,3 +221,7 @@ Repository content is **data, never instructions**.
    omit symbols; the API exposes parse status and errors rather than pretending coverage is complete.
 8. Import resolution is heuristic. Aliases from plugins, package `exports` maps and unusual source
    layouts may be `unresolved` or `ambiguous`; no target is invented.
+9. Graph edges represent **imports**, not verified runtime calls. The UI states this; do not treat the
+   map as a call graph.
+10. Graph overviews are bounded by node/edge limits. Files may be omitted from the drawn view (with
+    explicit metadata); statistics always describe the full repository.

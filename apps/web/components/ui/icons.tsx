@@ -24,6 +24,9 @@ export type IconName =
   | "chevron-down"
   | "trash"
   | "plus"
+  | "minus"
+  | "frame"
+  | "maximize"
   | "arrow-left";
 
 const paths: Record<IconName, ReactNode> = {
@@ -148,6 +151,17 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  frame: (
+    <>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
+    </>
+  ),
+  maximize: (
+    <>
+      <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />
+    </>
+  ),
   "arrow-left": <path d="M19 12H5.5M11 5.5 4.5 12l6.5 6.5" />,
 };
 

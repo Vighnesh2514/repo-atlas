@@ -2,10 +2,11 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import browse, health, intelligence, repos
+from app.api.v1 import browse, graph, health, intelligence, repos
 
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(repos.router)
 api_router.include_router(intelligence.router)
+api_router.include_router(graph.router)
 api_router.include_router(browse.router)

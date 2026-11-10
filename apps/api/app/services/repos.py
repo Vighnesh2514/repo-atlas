@@ -14,6 +14,7 @@ from app.core.paths import (
     resolve_within_root,
 )
 from app.core.security import looks_like_secret_text
+from app.analysis.graph_cache import invalidate_repository
 from app.indexer.filters import looks_binary
 
 _REPO_COLUMNS = """
@@ -138,6 +139,7 @@ def delete_repository(connection: sqlite3.Connection, repo_id: int) -> None:
     get_repository_row(connection, repo_id)
     connection.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
     connection.commit()
+    invalidate_repository(repo_id)
 
 
 def latest_scan(connection: sqlite3.Connection, repo_id: int) -> dict[str, object] | None:

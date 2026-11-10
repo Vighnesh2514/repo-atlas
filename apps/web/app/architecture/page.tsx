@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
-import { PlaceholderPage } from "@/components/ui/placeholder-page";
+import { ArchitectureView } from "@/components/architecture/architecture-view";
+import { PageHeader } from "@/components/ui/page-header";
 
 export const metadata: Metadata = {
   title: "Architecture Map",
@@ -8,17 +9,13 @@ export const metadata: Metadata = {
 
 export default function ArchitecturePage() {
   return (
-    <PlaceholderPage
-      title="Architecture Map"
-      description="Explore file dependencies as an interactive graph, with verified and estimated relationships clearly separated."
-      phase="Phase 4"
-      icon="graph"
-      planned={[
-        "React Flow canvas with deterministic layout and zoom controls.",
-        "Click a node to inspect inbound and outbound relationships.",
-        "Filter by language, edge kind and confidence; search to highlight matches.",
-        "Focus mode for a node and its N-hop neighbourhood.",
-      ]}
-    />
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Architecture Map"
+        description="Explore file dependencies as a directed graph built from static analysis. Only resolved local imports are drawn; unresolved and external declarations are counted separately."
+      />
+      <ArchitectureView />
+    </div>
   );
 }

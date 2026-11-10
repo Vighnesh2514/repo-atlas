@@ -38,6 +38,10 @@ DEFAULT_MAX_FILE_BYTES = 1_048_576  # 1 MiB
 DEFAULT_MAX_FILES = 50_000
 DEFAULT_MAX_DEPTH = 32
 DEFAULT_BROWSE_LIMIT = 500
+DEFAULT_GRAPH_MAX_NODES = 150
+DEFAULT_GRAPH_MAX_EDGES = 300
+DEFAULT_GRAPH_NEIGHBORHOOD_NODES = 50
+DEFAULT_GRAPH_NEIGHBORHOOD_EDGES = 100
 
 _TRUE_VALUES = {"1", "true", "t", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "f", "no", "off"}
@@ -113,6 +117,12 @@ class Settings:
     browse_limit: int = DEFAULT_BROWSE_LIMIT
     exclude_dirs: tuple[str, ...] = ()
 
+    # Graph view limits (Phase 4).
+    graph_max_nodes: int = DEFAULT_GRAPH_MAX_NODES
+    graph_max_edges: int = DEFAULT_GRAPH_MAX_EDGES
+    graph_neighborhood_nodes: int = DEFAULT_GRAPH_NEIGHBORHOOD_NODES
+    graph_neighborhood_edges: int = DEFAULT_GRAPH_NEIGHBORHOOD_EDGES
+
     @property
     def is_production(self) -> bool:
         return self.environment.lower() in {"prod", "production"}
@@ -136,6 +146,10 @@ def build_settings(
     max_files: int | None = None,
     max_depth: int | None = None,
     exclude_dirs: tuple[str, ...] | None = None,
+    graph_max_nodes: int | None = None,
+    graph_max_edges: int | None = None,
+    graph_neighborhood_nodes: int | None = None,
+    graph_neighborhood_edges: int | None = None,
 ) -> Settings:
     """Build settings from the environment, with explicit overrides for tests."""
     _load_dotenv()
@@ -170,6 +184,36 @@ def build_settings(
             _read_csv("REPO_ATLAS_EXCLUDE_DIRS")
             if exclude_dirs is None
             else exclude_dirs
+        ),
+        graph_max_nodes=(
+            _read_int("REPO_ATLAS_GRAPH_MAX_NODES", DEFAULT_GRAPH_MAX_NODES, minimum=10, maximum=500)
+            if graph_max_nodes is None
+            else graph_max_nodes
+        ),
+        graph_max_edges=(
+            _read_int("REPO_ATLAS_GRAPH_MAX_EDGES", DEFAULT_GRAPH_MAX_EDGES, minimum=10, maximum=1000)
+            if graph_max_edges is None
+            else graph_max_edges
+        ),
+        graph_neighborhood_nodes=(
+            _read_int(
+                "REPO_ATLAS_GRAPH_NEIGHBORHOOD_NODES",
+                DEFAULT_GRAPH_NEIGHBORHOOD_NODES,
+                minimum=5,
+                maximum=200,
+            )
+            if graph_neighborhood_nodes is None
+            else graph_neighborhood_nodes
+        ),
+        graph_neighborhood_edges=(
+            _read_int(
+                "REPO_ATLAS_GRAPH_NEIGHBORHOOD_EDGES",
+                DEFAULT_GRAPH_NEIGHBORHOOD_EDGES,
+                minimum=10,
+                maximum=500,
+            )
+            if graph_neighborhood_edges is None
+            else graph_neighborhood_edges
         ),
     )
 
