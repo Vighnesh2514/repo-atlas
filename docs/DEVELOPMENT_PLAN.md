@@ -1,6 +1,9 @@
 # RepoAtlas — Development Plan
 
 **Phase 5.2 status: complete.** See [PHASE-5.2-IMPLEMENTATION.md](PHASE-5.2-IMPLEMENTATION.md).
+**Phase 5.3 Stages 1–2 status: complete; Stages 3–7 not started.** See
+[PHASE-5.3-ARCHITECTURE.md](PHASE-5.3-ARCHITECTURE.md) and
+[PHASE-5.3-IMPLEMENTATION.md](PHASE-5.3-IMPLEMENTATION.md).
 
 ---
 
@@ -334,7 +337,52 @@ multi-term questions per term for recall while ranking on the full question.
 
 Effort: 1–2 sessions.
 
+### Phase 5.3 — AI-powered codebase understanding (Stages 1–2 complete)
+
+**Goal:** answer repository questions using only validated Phase 5.2 evidence, a provider-independent
+adapter and an explicit privacy gate. Full design:
+[PHASE-5.3-ARCHITECTURE.md](PHASE-5.3-ARCHITECTURE.md).
+
+Tasks
+1. Server-side AI settings (disabled by default), provider status, per-repository consent and
+   configuration fingerprint; no API key in the database or UI.
+2. Provider protocol, deterministic mock provider and a bounded OpenAI-compatible transport with
+   strict timeouts, retries, response caps and normalized errors.
+3. Deterministic intent classification and a grounding bundle that composes Phase 5.2 context,
+   graph statistics and validated dependency-edge evidence.
+4. Canonical prompt builder, preview hash, final secret scan and provider-call gate.
+5. Structured answer parsing, evidence-ID-only citations, fabricated-citation removal and
+   evidence-quality confidence wording.
+6. `/ai/status`, `/ai/consent`, `/ask/preview` and `/ask` endpoints; AI disabled returns 409 with no
+   outbound request.
+7. Assistant UI with consent dialog, exact evidence preview, answer/citation rendering and explorer
+   deep links. Conversation persistence and streaming are deferred.
+
+Gate
+- AI disabled: zero network egress and a 409; missing consent also makes zero provider calls.
+- Only validated evidence reaches the provider; secret-shaped questions/evidence never do.
+- Every citation resolves to an allowed evidence ID, path and line range; fabricated citations are
+  removed and flagged.
+- Insufficient evidence returns an explicit status without calling the provider.
+- Timeout, rate-limit, auth, 5xx and malformed-output cases are bounded and sanitized.
+- All Phase 1–5.2 tests and new AI tests pass; lint, type-check and build stay clean.
+
+**Status: Stages 1–2 complete (26 Nov 2026); Stages 3–7 not started.** Delivered: AI configuration
+and provider validation, safe status endpoint, per-repository consent in the existing `settings`
+table, configuration fingerprints, consent cleanup on repository deletion, provider protocol, mock
+provider, OpenAI-compatible adapter and hardened standard-library transport, with 59 Stage 2 tests.
+The post-audit hardening also normalizes HTTP framing errors, rejects invalid/non-finite Retry-After
+values, binds production detection to trusted settings, validates API-key header safety, enforces
+temperature/output policy and adds concurrency/redirect/HTTP-error coverage. Provider networking is
+not connected to any endpoint; `/ask`, prompt/citation work and the assistant UI remain unimplemented.
+See [PHASE-5.3-IMPLEMENTATION.md](PHASE-5.3-IMPLEMENTATION.md).
+
+Effort: 5–6 sessions.
+
 ### Phase 5 — Impact analysis
+
+**Status:** pending; Phase 5.3 does not depend on this API. The AI design uses the existing graph's
+direct inbound/outbound facts only.
 
 **Goal:** "what breaks if I change this?"
 
@@ -352,9 +400,13 @@ Gate
 
 Effort: 2 sessions.
 
-### Phase 6 — AI assistant
+### Phase 6 — AI assistant (superseded)
 
-**Goal:** grounded answers with working citations.
+**Status:** superseded by Phase 5.3. The provider, consent, citation and assistant work is now
+specified in [PHASE-5.3-ARCHITECTURE.md](PHASE-5.3-ARCHITECTURE.md). This section is kept for
+historical context; no Phase 6 implementation should begin.
+
+**Goal (historical):** grounded answers with working citations.
 
 Tasks
 1. Retrieval: consume the Phase 5.2 context builder (ranked, validated evidence) instead of

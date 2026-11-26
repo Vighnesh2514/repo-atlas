@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import browse, context, graph, health, intelligence, repos, search
+from app.api.v1 import browse, ai, context, graph, health, intelligence, repos, search
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -11,4 +11,5 @@ api_router.include_router(intelligence.router)
 api_router.include_router(graph.router)
 api_router.include_router(search.router)
 api_router.include_router(context.router)
+api_router.include_router(ai.router)
 api_router.include_router(browse.router)

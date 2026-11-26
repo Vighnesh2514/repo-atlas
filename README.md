@@ -5,10 +5,11 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 5.2 — Context Building and Evidence Validation complete.** The explorer parses
-> source, resolves dependencies, renders a bounded architecture graph, searches code through FTS5,
-> and prepares deterministic, hash-validated evidence for a future assistant. Impact analysis and
-> AI answers are **not implemented yet**.
+> **Status: Phase 5.2 complete; Phase 5.3 Stages 1–2 (AI configuration, consent and provider transport)
+> complete.** The explorer parses source, resolves dependencies, renders a bounded architecture graph,
+> searches code through FTS5, and prepares deterministic, hash-validated evidence. AI provider
+> transport exists but is not connected to an endpoint; `/ask`, citation validation and the assistant
+> UI are **not implemented yet**, and AI remains disabled by default.
 
 ---
 
@@ -25,9 +26,11 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Source search | ✅ Filename, path, AST symbol and FTS5 code search with exact snippets |
 | Secure evidence | ✅ Validated, repository-contained line ranges; stale/deleted detection |
 | Context preparation | ✅ Deterministic ranking, deduplication, hash-validated evidence, explicit budgets |
+| AI config & consent | ✅ Disabled by default; provider validation, status and per-repository consent |
+| AI provider transport | ✅ Mock + OpenAI-compatible adapters, hardened stdlib transport (internal only) |
 | Visual Architecture | ✅ Interactive React Flow graph, filters, search, neighborhoods, statistics |
 | Impact Analysis | ⏳ Phase 5 |
-| AI Assistant | ⏳ Phase 6 |
+| AI answers | ⏳ Phase 5.3 Stages 2+ |
 
 ## Design principles
 
@@ -85,6 +88,11 @@ Copy-Item apps\web\.env.example apps\web\.env.local
 | `REPO_ATLAS_GRAPH_MAX_EDGES` | `apps/api/.env` | `300` | Overview edge limit |
 | `REPO_ATLAS_GRAPH_NEIGHBORHOOD_NODES` | `apps/api/.env` | `50` | Neighborhood node limit |
 | `REPO_ATLAS_GRAPH_NEIGHBORHOOD_EDGES` | `apps/api/.env` | `100` | Neighborhood edge limit |
+| `REPO_ATLAS_AI_ENABLED` | `apps/api/.env` | `false` | Master AI switch |
+| `REPO_ATLAS_AI_PROVIDER` | `apps/api/.env` | `none` | `none`, `mock`, `openai_compatible` |
+| `REPO_ATLAS_AI_MODEL` | `apps/api/.env` | — | Provider model id |
+| `REPO_ATLAS_AI_BASE_URL` | `apps/api/.env` | — | Provider endpoint (not returned by APIs) |
+| `REPO_ATLAS_AI_API_KEY` | `apps/api/.env` | — | Environment-only key; never stored/returned/logged |
 
 ## Run
 
@@ -134,6 +142,9 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/search?q=` | File/symbol/code search (`type`, `language`, `directory`, `page`, `page_size`) |
 | GET | `/repos/{id}/evidence?path=&start_line=&end_line=` | Validated source line range with staleness metadata |
 | POST | `/repos/{id}/context` | Ranked, deduplicated, hash-validated evidence within a context budget |
+| GET | `/repos/{id}/ai/status` | AI enabled/provider/consent status (no secrets) |
+| POST | `/repos/{id}/ai/consent` | Grant per-repository AI consent bound to config fingerprint |
+| DELETE | `/repos/{id}/ai/consent` | Revoke per-repository AI consent |
 | GET | `/repos/{id}/symbols` | `path`/`q`/`kind`/`limit` filters |
 | GET | `/repos/{id}/imports?path=` | Imports and re-exports declared by a file |
 | GET | `/repos/{id}/dependencies?path=&direction=` | Outbound/inbound edges + status summary |
@@ -202,6 +213,8 @@ repo-atlas/
 - [docs/PHASE-4-IMPLEMENTATION.md](docs/PHASE-4-IMPLEMENTATION.md) — Phase 4 build record
 - [docs/PHASE-5.1-IMPLEMENTATION.md](docs/PHASE-5.1-IMPLEMENTATION.md) — Phase 5.1 build record
 - [docs/PHASE-5.2-IMPLEMENTATION.md](docs/PHASE-5.2-IMPLEMENTATION.md) — Phase 5.2 build record
+- [docs/PHASE-5.3-ARCHITECTURE.md](docs/PHASE-5.3-ARCHITECTURE.md) — Phase 5.3 architecture
+- [docs/PHASE-5.3-IMPLEMENTATION.md](docs/PHASE-5.3-IMPLEMENTATION.md) — Phase 5.3 Stages 1–2 build record
 
 ## License
 

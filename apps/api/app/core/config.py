@@ -14,12 +14,24 @@ REPO_ATLAS_MAX_FILE_BYTES   content read ceiling              (default: 1048576)
 REPO_ATLAS_MAX_FILES        files stored per repository       (default: 50000)
 REPO_ATLAS_MAX_DEPTH        directory recursion depth         (default: 32)
 REPO_ATLAS_EXCLUDE_DIRS     extra directory names, comma separated
+
+AI configuration (all disabled by default; API keys are environment-only)
+REPO_ATLAS_AI_ENABLED       true | false                      (default: false)
+REPO_ATLAS_AI_PROVIDER      none | mock | openai_compatible   (default: none)
+REPO_ATLAS_AI_MODEL         provider model id                 (default: empty)
+REPO_ATLAS_AI_BASE_URL      provider endpoint                 (default: empty)
+REPO_ATLAS_AI_API_KEY       provider key; never persisted     (default: empty)
+REPO_ATLAS_AI_TIMEOUT_SECONDS      5–120                     (default: 30)
+REPO_ATLAS_AI_MAX_CONTEXT_TOKENS   256–32000                 (default: 6000)
+REPO_ATLAS_AI_MAX_OUTPUT_TOKENS    64–4096                   (default: 800)
+REPO_ATLAS_AI_TEMPERATURE          0.0–1.0                   (default: 0.1)
+REPO_ATLAS_AI_MAX_RETRIES          0–2                       (default: 1)
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -88,6 +100,21 @@ def _read_csv(name: str) -> tuple[str, ...]:
     return tuple(part for part in parts if part)
 
 
+def _read_float(
+    name: str, default: float, *, minimum: float, maximum: float
+) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        value = float(raw.strip())
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from exc
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}, got {value}")
+    return value
+
+
 def _load_dotenv() -> None:
     """Load ``apps/api/.env`` when python-dotenv is available.
 
@@ -123,6 +150,20 @@ class Settings:
     graph_neighborhood_nodes: int = DEFAULT_GRAPH_NEIGHBORHOOD_NODES
     graph_neighborhood_edges: int = DEFAULT_GRAPH_NEIGHBORHOOD_EDGES
 
+    # AI configuration (Phase 5.3). Disabled by default; no provider is
+    # constructed until the enable flag, a valid configuration and per-repo
+    # consent all exist. The API key is environment-only and never serialized.
+    ai_enabled: bool = False
+    ai_provider: str = "none"
+    ai_model: str = ""
+    ai_base_url: str = ""
+    ai_api_key: str | None = field(default=None, repr=False)
+    ai_timeout_seconds: int = 30
+    ai_max_context_tokens: int = 6_000
+    ai_max_output_tokens: int = 800
+    ai_temperature: float = 0.1
+    ai_max_retries: int = 1
+
     @property
     def is_production(self) -> bool:
         return self.environment.lower() in {"prod", "production"}
@@ -150,6 +191,16 @@ def build_settings(
     graph_max_edges: int | None = None,
     graph_neighborhood_nodes: int | None = None,
     graph_neighborhood_edges: int | None = None,
+    ai_enabled: bool | None = None,
+    ai_provider: str | None = None,
+    ai_model: str | None = None,
+    ai_base_url: str | None = None,
+    ai_api_key: str | None = None,
+    ai_timeout_seconds: int | None = None,
+    ai_max_context_tokens: int | None = None,
+    ai_max_output_tokens: int | None = None,
+    ai_temperature: float | None = None,
+    ai_max_retries: int | None = None,
 ) -> Settings:
     """Build settings from the environment, with explicit overrides for tests."""
     _load_dotenv()
@@ -214,6 +265,66 @@ def build_settings(
             )
             if graph_neighborhood_edges is None
             else graph_neighborhood_edges
+        ),
+        ai_enabled=(
+            _read_bool("REPO_ATLAS_AI_ENABLED", False)
+            if ai_enabled is None
+            else ai_enabled
+        ),
+        ai_provider=(
+            _read_env("REPO_ATLAS_AI_PROVIDER", "none").lower()
+            if ai_provider is None
+            else ai_provider.strip().lower()
+        ),
+        ai_model=(
+            _read_env("REPO_ATLAS_AI_MODEL", "")
+            if ai_model is None
+            else ai_model.strip()
+        ),
+        ai_base_url=(
+            _read_env("REPO_ATLAS_AI_BASE_URL", "")
+            if ai_base_url is None
+            else ai_base_url.strip()
+        ),
+        ai_api_key=(
+            (_read_env("REPO_ATLAS_AI_API_KEY", "") or None)
+            if ai_api_key is None
+            else (ai_api_key.strip() or None)
+        ),
+        ai_timeout_seconds=(
+            _read_int("REPO_ATLAS_AI_TIMEOUT_SECONDS", 30, minimum=5, maximum=120)
+            if ai_timeout_seconds is None
+            else ai_timeout_seconds
+        ),
+        ai_max_context_tokens=(
+            _read_int(
+                "REPO_ATLAS_AI_MAX_CONTEXT_TOKENS",
+                6_000,
+                minimum=256,
+                maximum=32_000,
+            )
+            if ai_max_context_tokens is None
+            else ai_max_context_tokens
+        ),
+        ai_max_output_tokens=(
+            _read_int(
+                "REPO_ATLAS_AI_MAX_OUTPUT_TOKENS",
+                800,
+                minimum=64,
+                maximum=4_096,
+            )
+            if ai_max_output_tokens is None
+            else ai_max_output_tokens
+        ),
+        ai_temperature=(
+            _read_float("REPO_ATLAS_AI_TEMPERATURE", 0.1, minimum=0.0, maximum=1.0)
+            if ai_temperature is None
+            else ai_temperature
+        ),
+        ai_max_retries=(
+            _read_int("REPO_ATLAS_AI_MAX_RETRIES", 1, minimum=0, maximum=2)
+            if ai_max_retries is None
+            else ai_max_retries
         ),
     )
 

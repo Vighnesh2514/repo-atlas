@@ -177,18 +177,36 @@ dropped, secret patterns are redacted again, and only the packed window (not who
 | Situation | Requests made |
 | --- | --- |
 | Indexing, browsing, graph, impact, local search | **None** |
-| AI disabled (default) | **None** — `/ask` returns a 409 with a configuration hint |
-| AI enabled, first use | Pre-flight modal shows provider, endpoint, model and the exact context size; consent recorded |
-| AI enabled, per request | One HTTPS request to the configured provider (or localhost for Ollama) |
+| AI status/consent (Phase 5.3 Stage 1) | **None** — local SQLite/config only |
+| AI disabled (default) | **None** — no provider, `/ask` not implemented yet |
+| Provider transport (Phase 5.3 Stage 2) | **None from any HTTP endpoint** — adapters exist for tests/future stages, but no route invokes them |
+| AI enabled, first use (future) | Pre-flight preview shows provider, endpoint, model and exact evidence size; consent recorded |
+| AI enabled, per request (future) | One HTTPS request to the configured provider (or loopback for a local provider) |
 
 Hardening:
+
 - Only `https://` endpoints are accepted for remote providers; `http://` is allowed **only** for
-  `127.0.0.1`/`localhost` (local models).
+  `127.0.0.1`/`localhost`/`::1`.
 - TLS verification is never disabled.
-- API keys are read from environment variables or the OS credential store — never from the database,
-  never rendered in the UI, never logged.
-- A single `httpx` client with an explicit timeout and no redirects to other hosts.
-- Users can disable AI entirely; the setting is checked server-side, not just in the UI.
+- API keys are read from environment variables only — never stored in SQLite, returned by an endpoint
+  or logged. Control characters (including CRLF) are rejected during configuration resolution.
+- Phase 5.3 Stage 2 implements standard-library `urllib.request` with a hardened opener: no inherited
+  proxies, no redirects, explicit timeout, system-default TLS verification and a 1 MiB response body
+  cap. Successful responses must be `application/json`. `HTTPError` bodies use the same cap.
+- `http.client` framing exceptions (`IncompleteRead`, `BadStatusLine`, other `HTTPException` forms) are
+  normalized to fixed transport errors; partial response bytes are never included in errors or logs.
+- Provider model/endpoint configuration is fingerprint-bound; per-repository consent is invalidated
+  when the fingerprint changes.
+- The provider factory uses the trusted `AIConfig.environment`; it has no caller-supplied environment
+  argument, and mock is rejected in production.
+- Only HTTP 429 responses may be retried, only with a finite non-negative numeric `Retry-After` or a
+  valid future HTTP-date ≤ 2 s. Auth, timeout, network, validation and 5xx failures are not retried.
+- Only one provider request can run per process; a bounded semaphore is released on all exits.
+- Users can disable AI entirely; the server-side flag wins over stored consent.
+- Stages 1–2 have no source-egress path at all: only AI status/consent endpoints exist. The provider
+  layer is not connected to an endpoint until a later stage.
+- Response-header memory is bounded by an explicit aggregate 64 KiB application cap and by the
+  standard library's parser limits (roughly 100 headers / 64 KiB per line).
 
 ---
 

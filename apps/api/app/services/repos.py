@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from app.ai.consent import delete_consent
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.paths import (
@@ -137,6 +138,7 @@ def get_repository_row(connection: sqlite3.Connection, repo_id: int) -> sqlite3.
 
 def delete_repository(connection: sqlite3.Connection, repo_id: int) -> None:
     get_repository_row(connection, repo_id)
+    delete_consent(connection, repo_id)
     connection.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
     connection.commit()
     invalidate_repository(repo_id)
