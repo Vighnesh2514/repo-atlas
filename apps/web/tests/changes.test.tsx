@@ -253,8 +253,7 @@ const IMPACT_TEST_NODE = {
 };
 
 const CHANGE_IMPACT = {
-  repo_id: 1,
-  generation: 1,
+  repo_id: 1,  generation: 1,
   git: {
     branch: "main",
     head: STATUS.head,
@@ -406,6 +405,54 @@ const CHANGE_IMPACT = {
   },
 };
 
+const REVIEW_STATUS = {
+  repo_id: 1,
+  ai: {
+    enabled: false,
+    configured: false,
+    provider: "none",
+    model: null,
+    local: false,
+    config_error: "provider_not_configured",
+    limits: {
+      context_tokens: 6000,
+      output_tokens: 800,
+      timeout_seconds: 30,
+      max_retries: 1,
+      temperature: 0.1,
+    },
+  },
+  consent: {
+    required: false,
+    consented: false,
+    current: false,
+    consented_at: null,
+    config_fingerprint: "sha256:" + "0".repeat(64),
+  },
+  review: {
+    can_review: false,
+    blocking_reasons: ["ai_disabled"],
+    scopes: ["working", "staged", "unstaged"],
+    categories: ["correctness"],
+    severities: ["critical", "high", "medium", "low", "info"],
+    statuses: ["confirmed", "potential", "recommendation"],
+    confidences: ["high", "medium", "low"],
+    limits: {
+      max_changed_files: 20,
+      max_evidence: 20,
+      max_findings: 20,
+      max_direct_dependents: 5,
+      max_tests: 5,
+      max_depth: 3,
+    },
+  },
+  index: {
+    generation: 1,
+    last_indexed_at: "2026-11-27T10:00:00.000Z",
+    status: "ready",
+  },
+};
+
 function routes(options: {
   status?: Record<string, unknown>;
   changes?: Record<string, unknown>[];
@@ -429,6 +476,9 @@ function routes(options: {
       }
       if (parsed.pathname === "/api/v1/repos/1/change-impact") {
         return jsonResponse(options.changeImpact ?? CHANGE_IMPACT);
+      }
+      if (parsed.pathname === "/api/v1/repos/1/review/status") {
+        return jsonResponse(REVIEW_STATUS);
       }
       if (parsed.pathname === "/api/v1/repos/1/git/changes") {
         const scope = parsed.searchParams.get("scope");
@@ -510,6 +560,7 @@ describe("ChangesView", () => {
     expect(screen.getAllByText("+1").length).toBeGreaterThan(0);
     expect(screen.getAllByText("−1").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Recent commits" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "AI code review" })).toBeInTheDocument();
     expect(screen.getByText("add git intelligence")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open in Code Explorer/ })).toHaveAttribute(
       "href",

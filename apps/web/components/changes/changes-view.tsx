@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChangesSidebar } from "@/components/changes/changes-sidebar";
 import { ChangeImpactPanel } from "@/components/changes/change-impact-panel";
 import { DiffViewer } from "@/components/changes/diff-viewer";
+import { ReviewPanel } from "@/components/changes/review-panel";
 import { GitStatusHeader } from "@/components/changes/git-status-header";
 import { RecentCommits } from "@/components/changes/recent-commits";
 import { Badge } from "@/components/ui/badge";
@@ -405,6 +406,10 @@ export function ChangesView() {
 
       {status?.available ? (
         <ChangeImpactPanel key={repoId ?? "none"} repoId={repoId} status={status} />
+      ) : null}
+
+      {status?.available ? (
+        <ReviewPanel key={`review:${repoId ?? "none"}`} repoId={repoId} status={status} />
       ) : null}
 
       {status?.available ? (

@@ -1,5 +1,6 @@
 # RepoAtlas — Development Plan
 
+**Phase 8.3 status: complete.** See [PHASE-8.3-IMPLEMENTATION.md](PHASE-8.3-IMPLEMENTATION.md).
 **Phase 8.2 status: complete.** See [PHASE-8.2-IMPLEMENTATION.md](PHASE-8.2-IMPLEMENTATION.md).
 **Phase 8.1 status: complete.** See [PHASE-8.1-IMPLEMENTATION.md](PHASE-8.1-IMPLEMENTATION.md).
 **Phase 7 status: complete.** See [PHASE-7-IMPLEMENTATION.md](PHASE-7-IMPLEMENTATION.md).
@@ -514,8 +515,33 @@ Delivered:
 No migration and no new dependency. Stale or partial analysis is never labelled verified current
 impact.
 
-Planned follow-ups:
-- Phase 8.3: grounded AI code review.
+#### Phase 8.3 — Grounded AI Code Review (complete)
+
+**Status: complete (27 November 2026).**
+
+Delivered:
+1. `GET /repos/{id}/review/status`, `POST /repos/{id}/review/preview` and
+   `POST /repos/{id}/review`.
+2. Review input for staged, unstaged and combined working-tree scopes, including added, modified,
+   deleted and renamed files plus changed symbols and dependency/test context.
+3. Bounded review evidence from changed hunks/symbols, direct/indirect dependents and suggested tests,
+   with `HEAD` evidence for deleted files and stable backend evidence IDs.
+4. Preview-first provider payloads with exact evidence/messages, no provider call, existing
+   per-repository consent, configuration-fingerprint binding and post-provider revalidation.
+5. Structured findings with category, severity, confidence, confirmed/potential/recommendation status,
+   explanation, impact, remediation, backend-derived location and evidence citations.
+6. Server-side citation validation: unknown and cross-repository IDs removed, model paths/line numbers
+   ignored, unsupported confirmations downgraded, deterministic finding IDs, bounded findings.
+7. `/changes` AI review panel with scope selection, preview dialog, consent acknowledgement, severity
+   grouping, evidence links, warnings/limitations and insufficient-evidence states.
+8. Backend and frontend tests covering preview, consent, scopes, file states, citations, fabricated
+   paths, malformed output, provider errors, stale previews, empty changes, secrets, bounds,
+   cross-repository evidence and provider configuration changes.
+
+No migration and no new dependency. Review data is not persisted. No tests are executed and no code is
+modified.
+
+Planned follow-up:
 - Phase 8.4: review reports and export.
 
 ### Phase 9 — Hardening and release

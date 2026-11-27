@@ -259,6 +259,32 @@ dropped, secret patterns are redacted again, and only the packed window (not who
   absolute repository paths or credentials.
 - No new network egress, dependency, migration or test execution was added.
 
+### 3.9 Grounded AI code review (Phase 8.3)
+
+- Review is repository-scoped and first performs the Phase 8.1 exact-root Git/metadata isolation. It
+  reuses Phase 8.2 change impact and Phase 5.2 evidence snapshots; no cross-repository evidence can
+  enter a review context.
+- AI is disabled by default. The existing per-repository consent, provider configuration fingerprint
+  and provider factory are reused; no second consent mechanism exists.
+- Preview builds and returns the exact provider payload but performs no provider call and transmits no
+  source. Execution requires current consent and the exact preview hash, then revalidates
+  configuration, consent, generation and evidence before and after the provider call.
+- The preview hash binds review scope, processing generation, evidence content and provider
+  configuration fingerprint. A configuration change, source edit or re-index invalidates the preview.
+- Review evidence is built only by the backend from bounded live snapshots and `HEAD` reads. Sensitive
+  filenames, credential-shaped source and binary/oversized/unreadable files are excluded. Evidence IDs
+  are deterministic backend hashes of relation, revision, path and line range.
+- Model output is untrusted. Only evidence IDs present in the current request are accepted. Model
+  paths, files and line numbers are ignored; locations and citations are derived from backend
+  evidence. Unknown/cross-repository IDs are removed, findings without valid evidence are dropped,
+  and `confirmed` findings without changed-source evidence are downgraded to `potential`.
+- Bounds: 20 changed files, 20 evidence items, 80 lines per evidence item, 24,000 evidence characters,
+  3-depth/120-node/240-edge impact, 20 findings, 50 raw findings, plus provider context/output limits.
+  Review data and conversations are not persisted.
+- No shell, arbitrary filesystem access, URL fetch, remote Git operation, code modification or test
+  execution is available to the model. API keys, base URLs and raw provider error bodies are never
+  returned in previews, findings, logs or reports.
+
 ---
 
 ## 4. Network egress

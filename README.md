@@ -5,10 +5,9 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 8.2 — Change impact analysis complete.** RepoAtlas now adds changed-symbol
-> comparison, reverse dependency impact, dependency chains, test suggestions and index-freshness
-> reporting to the secure Git changes workspace. AI review and report export remain later Phase 8
-> objectives.
+> **Status: Phase 8.3 — Grounded AI code review complete.** RepoAtlas now reviews the current Git change
+> set with preview-first consent, repository evidence, dependency context and backend-validated
+> citations. Report export remains a later Phase 8 objective.
 
 ---
 
@@ -19,6 +18,7 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Repository Explorer | ✅ Import a local folder, scan structure, browse folders and files |
 | Git Changes | ✅ Read-only status, staged/unstaged/untracked diffs and bounded history |
 | Change Impact | ✅ Changed symbols, direct/transitive dependents, chains, test suggestions and freshness |
+| AI Code Review | ✅ Preview-first, consented reviews with evidence-validated structured findings |
 | Source viewer | ✅ Syntax highlighting, line numbers, read-only, parse status |
 | Code Intelligence | ✅ AST symbols, parameters, imports, exports, resolution status |
 | Symbol navigation | ✅ Outline, nested methods, repo-wide symbol search, jump-to-line highlight |
@@ -146,6 +146,15 @@ explains when the AST/graph snapshot is older than the working tree and offers r
 indexed files are always content-hashed even when size and mtime are unchanged; full verification is
 bounded, and an exceeded budget is reported as partially current rather than claimed current.
 
+The **AI Code Review** panel in `/changes` reviews staged, unstaged or combined changes using only
+backend-selected source evidence, dependency context and test suggestions. Preview shows the exact
+provider payload and never transmits source. The configured provider is called only after explicit
+consent and preview confirmation. Findings are parsed and validated server-side: the backend derives
+file/line locations from evidence IDs, rejects unknown or cross-repository citations, downgrades
+unsupported confirmed claims, and never trusts model-supplied paths. Findings are grouped by severity
+and distinguished as confirmed, potential or recommendation. No tests are executed and no review data
+is persisted.
+
 ### AI assistant configuration
 
 AI is disabled by default. Set the provider variables in `apps/api/.env` and restart the API:
@@ -218,6 +227,9 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/graph/neighborhood` | Selected node neighborhood (`file_id`, `depth`, `direction`) |
 | GET | `/repos/{id}/impact` | Bounded reverse/transitive impact (`path`, optional `symbol_id`, `depth`) |
 | GET | `/repos/{id}/change-impact` | Changed symbols, dependency impact, chains, tests and freshness |
+| GET | `/repos/{id}/review/status` | AI review capabilities, consent and configuration status |
+| POST | `/repos/{id}/review/preview` | Exact review payload/evidence preview; no provider call |
+| POST | `/repos/{id}/review` | Explicitly previewed, consented review execution |
 | GET | `/fs/roots`, `/fs/directories` | Folder-picker listing (directory names only) |
 
 `POST/GET /repos/{id}/scan` remain as hidden aliases for the Phase 2 frontend contract.
@@ -281,6 +293,7 @@ repo-atlas/
 - [docs/PHASE-7-IMPLEMENTATION.md](docs/PHASE-7-IMPLEMENTATION.md) — Phase 7 transitive impact build record
 - [docs/PHASE-8.1-IMPLEMENTATION.md](docs/PHASE-8.1-IMPLEMENTATION.md) — Phase 8.1 Git intelligence build record
 - [docs/PHASE-8.2-IMPLEMENTATION.md](docs/PHASE-8.2-IMPLEMENTATION.md) — Phase 8.2 change impact build record
+- [docs/PHASE-8.3-IMPLEMENTATION.md](docs/PHASE-8.3-IMPLEMENTATION.md) — Phase 8.3 grounded AI review build record
 
 ## License
 

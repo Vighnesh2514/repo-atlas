@@ -39,7 +39,7 @@ talks to one origin, cookies/CSRF stay simple, and no CORS configuration is need
 | `app/` | App Router routes: `/` (dashboard), `/repositories`, `/changes`, `/explorer`, `/architecture`, `/impact`, `/assistant`, `/settings` |
 | `components/tree/` | Virtualized, lazily loaded file tree |
 | `components/code/` | Read-only code viewer with line anchors and highlighting |
-| `components/changes/` | Git status header, changed-file list, unified diff viewer, recent commits and change impact report |
+| `components/changes/` | Git status header, changed-file list, unified diff viewer, recent commits, change impact report and grounded AI review panel |
 | `components/architecture/` | React Flow canvas, file nodes, graph details, statistics panel |
 | `components/impact/` | Impact controls, bounded React Flow subgraph, dependent/test lists and score details |
 | `components/assistant/` | Conversation surface, answer/claim/citation renderer, preview/consent dialog |
@@ -86,7 +86,16 @@ apps/api/app/
 │   ├── history.py
 │   ├── source.py            # bounded HEAD/worktree reads for symbol comparison
 │   └── models.py
-└── ai/                  # config, consent, intent, prompting, answers, service, providers
+└── ai/                  # config, consent, intent, prompting, answers, review, service, providers
+    ├── config.py
+    ├── consent.py
+    ├── answers.py
+    ├── prompting.py
+    ├── review.py          # Phase 8.3 preview/execution orchestration
+    ├── review_evidence.py # bounded, citation-ready review evidence
+    ├── review_prompt.py   # exact review payload and hash
+    ├── review_findings.py # structured output validation
+    └── service.py
 ```
 
 **Layering rule:** `api/` may call services; services may call `db/`, `parsers/`, `analysis/`;
@@ -284,6 +293,9 @@ GET    /api/v1/repos/{id}/git/changes bounded staged/unstaged/untracked changes 
 GET    /api/v1/repos/{id}/git/diff   bounded one-file unified diff                           (Phase 8.1)
 GET    /api/v1/repos/{id}/git/commits bounded local commit history                           (Phase 8.1)
 GET    /api/v1/repos/{id}/change-impact changed symbols, impact, chains, tests, freshness     (Phase 8.2)
+GET    /api/v1/repos/{id}/review/status review capabilities and consent                       (Phase 8.3)
+POST   /api/v1/repos/{id}/review/preview exact review payload preview, no provider call        (Phase 8.3)
+POST   /api/v1/repos/{id}/review         explicit previewed, consented review                  (Phase 8.3)
 GET    /api/v1/repos/{id}/ai/status  provider configuration + consent status            (Phase 6)
 POST   /api/v1/repos/{id}/ai/consent grant / DELETE to revoke per-repository consent    (Phase 6)
 POST   /api/v1/repos/{id}/ai/preview local evidence + exact prompt preview, no egress   (Phase 6)
@@ -313,6 +325,15 @@ unchanged; full hashing is bounded (16 MiB / 5,000 files), and a repository that
 reported `partially_current` with `content_verified=false` rather than claimed current. Freshness is
 re-run after analysis so a working-tree edit that does not change the generation cannot be presented
 as verified current impact. No test is executed and no source content is returned.
+
+Phase 8.3 review reuses the Phase 8.2 change set and Phase 5.2/5.3/6 evidence, consent and provider
+infrastructure. The backend builds bounded evidence for changed hunks/symbols, dependents and tests,
+generates the exact provider payload, and exposes it only through a preview endpoint that performs no
+provider call. Execution requires current consent and the exact preview hash; configuration,
+consent, generation and evidence are revalidated before and after the provider call. Model output is
+parsed as structured findings and every location/citation is resolved back to backend evidence IDs.
+Unknown or cross-repository evidence IDs are removed, unsupported confirmations are downgraded, and
+model-supplied paths or line numbers are ignored. Review data is not persisted.
 
 Errors are uniform:
 
