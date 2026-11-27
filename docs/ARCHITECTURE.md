@@ -36,9 +36,10 @@ talks to one origin, cookies/CSRF stay simple, and no CORS configuration is need
 
 | Area | Responsibility |
 | --- | --- |
-| `app/` | App Router routes: `/` (dashboard), `/repositories`, `/explorer`, `/architecture`, `/impact`, `/assistant`, `/settings` |
+| `app/` | App Router routes: `/` (dashboard), `/repositories`, `/changes`, `/explorer`, `/architecture`, `/impact`, `/assistant`, `/settings` |
 | `components/tree/` | Virtualized, lazily loaded file tree |
 | `components/code/` | Read-only code viewer with line anchors and highlighting |
+| `components/changes/` | Git status header, changed-file list, unified diff viewer and recent commits |
 | `components/architecture/` | React Flow canvas, file nodes, graph details, statistics panel |
 | `components/impact/` | Impact controls, bounded React Flow subgraph, dependent/test lists and score details |
 | `components/assistant/` | Conversation surface, answer/claim/citation renderer, preview/consent dialog |
@@ -74,6 +75,14 @@ apps/api/app/
 │   ├── graph.py
 │   ├── graph_cache.py
 │   └── impact.py
+├── git/                 # read-only Git runner, status, changes, diff and history
+│   ├── runner.py
+│   ├── errors.py
+│   ├── repository.py
+│   ├── changes.py
+│   ├── diff.py
+│   ├── history.py
+│   └── models.py
 └── ai/                  # config, consent, intent, prompting, answers, service, providers
 ```
 
@@ -267,6 +276,10 @@ GET    /api/v1/repos/{id}/graph/search node name/path search                    
 GET    /api/v1/repos/{id}/graph/nodes/{file_id} node + in/out relationships             (Phase 4)
 GET    /api/v1/repos/{id}/graph/neighborhood selected node neighborhood                 (Phase 4)
 GET    /api/v1/repos/{id}/impact     bounded reverse/transitive impact closure            (Phase 7)
+GET    /api/v1/repos/{id}/git/status read-only branch/HEAD/status                            (Phase 8.1)
+GET    /api/v1/repos/{id}/git/changes bounded staged/unstaged/untracked changes              (Phase 8.1)
+GET    /api/v1/repos/{id}/git/diff   bounded one-file unified diff                           (Phase 8.1)
+GET    /api/v1/repos/{id}/git/commits bounded local commit history                           (Phase 8.1)
 GET    /api/v1/repos/{id}/ai/status  provider configuration + consent status            (Phase 6)
 POST   /api/v1/repos/{id}/ai/consent grant / DELETE to revoke per-repository consent    (Phase 6)
 POST   /api/v1/repos/{id}/ai/preview local evidence + exact prompt preview, no egress   (Phase 6)
@@ -279,6 +292,11 @@ All endpoints live under the versioned `/api/v1` prefix. Non-`/api` FastAPI surf
 The Phase 7 impact response distinguishes returned nodes from discovered totals, labels
 `propagation` versus `context` edges, marks ambiguous same-name symbol matches, and returns the graph
 generation so the UI can warn about stale reports.
+
+Phase 8.1 Git inspection is on-demand and read-only. It uses the Git CLI through a hardened
+argument-list runner, an exact-root worktree check, NUL-delimited porcelain v2 status, bounded numstat
+and unified diffs, and bounded `git log` history. It does not store Git history or diff content in
+SQLite. Nested-root worktrees are detected but reported unsupported in this phase.
 
 Errors are uniform:
 
@@ -588,6 +606,7 @@ repo-atlas/
 │  │  │  ├─ indexer/      # scan/filter/parse/persist pipeline
 │  │  │  ├─ parsers/      # tree-sitter adapters + queries
 │  │  │  ├─ analysis/     # resolver, graph, impact
+│  │  │  ├─ git/          # read-only Git inspection
 │  │  │  └─ ai/           # retrieval, prompting, providers
 │  │  └─ tests/
 │  │     ├─ fixtures/     # tiny sample repos
@@ -595,7 +614,7 @@ repo-atlas/
 │  │     └─ integration/
 │  └─ web/
 │     ├─ app/
-│     ├─ components/{tree,code,graph,ask,ui}/
+│     ├─ components/{tree,code,changes,architecture,impact,assistant,ui}/
 │     ├─ lib/{api,graph,utils}/
 │     ├─ public/
 │     └─ styles/

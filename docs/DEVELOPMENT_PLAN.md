@@ -1,5 +1,6 @@
 # RepoAtlas — Development Plan
 
+**Phase 8.1 status: complete.** See [PHASE-8.1-IMPLEMENTATION.md](PHASE-8.1-IMPLEMENTATION.md).
 **Phase 7 status: complete.** See [PHASE-7-IMPLEMENTATION.md](PHASE-7-IMPLEMENTATION.md).
 **Phase 6 status: complete.** See [PHASE-6-IMPLEMENTATION.md](PHASE-6-IMPLEMENTATION.md).
 **Phase 5.3 Stages 1–2 status: complete.** See
@@ -460,7 +461,36 @@ Gate
 
 Effort: 4 sessions.
 
-### Phase 8 — Hardening and release
+### Phase 8 — Git Change Intelligence
+
+#### Phase 8.1 — Git Intelligence (complete)
+
+**Status: complete (27 November 2026).**
+
+Delivered:
+1. Hardened read-only Git runner: absolute executable, argument lists, sanitized environment, config
+   overrides, timeouts, bounded stdout/stderr and process-tree termination.
+2. Exact-root worktree validation; fake `.git`, non-Git directories, bare repositories, missing Git and
+   nested roots handled safely.
+3. Status API with branch, HEAD, detached/empty state, dirty counts and limitations.
+4. Porcelain v2 changed-file parsing with staged/unstaged/untracked state, additions/deletions, binary
+   flags, renames, index state and pagination.
+5. Per-file staged/unstaged/working/untracked diffs with old/new line numbers, hunks, binary notices
+   and truncation metadata.
+6. Bounded recent commit history with changed-file summaries.
+7. `/changes` workspace with status header, scope filters, changed-file list, diff viewer, source
+   navigation and recent commits.
+8. Backend Git tests (including malicious config, timeout, output cap, empty/detached repos) and
+   frontend workspace tests.
+
+No migration and no new dependency. Nested-root worktrees are detected but explicitly unsupported.
+
+Planned follow-ups:
+- Phase 8.2: change impact analysis.
+- Phase 8.3: grounded AI code review.
+- Phase 8.4: review reports and export.
+
+### Phase 9 — Hardening and release
 
 Tasks
 1. Full test pass; add missing tests for every resolver branch and DB query.

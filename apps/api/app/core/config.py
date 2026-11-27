@@ -14,6 +14,12 @@ REPO_ATLAS_MAX_FILE_BYTES   content read ceiling              (default: 1048576)
 REPO_ATLAS_MAX_FILES        files stored per repository       (default: 50000)
 REPO_ATLAS_MAX_DEPTH        directory recursion depth         (default: 32)
 REPO_ATLAS_EXCLUDE_DIRS     extra directory names, comma separated
+REPO_ATLAS_GIT_EXECUTABLE   absolute or PATH-resolved Git executable (default: git)
+REPO_ATLAS_GIT_TIMEOUT_SECONDS     1-60 (default: 10)
+REPO_ATLAS_GIT_MAX_OUTPUT_BYTES    4096-8388608 (default: 1048576)
+REPO_ATLAS_GIT_MAX_DIFF_BYTES      4096-8388608 (default: 512000)
+REPO_ATLAS_GIT_MAX_FILES           10-2000 (default: 200)
+REPO_ATLAS_GIT_MAX_COMMITS         1-200 (default: 50)
 
 AI configuration (all disabled by default; API keys are environment-only)
 REPO_ATLAS_AI_ENABLED       true | false                      (default: false)
@@ -54,6 +60,11 @@ DEFAULT_GRAPH_MAX_NODES = 150
 DEFAULT_GRAPH_MAX_EDGES = 300
 DEFAULT_GRAPH_NEIGHBORHOOD_NODES = 50
 DEFAULT_GRAPH_NEIGHBORHOOD_EDGES = 100
+DEFAULT_GIT_TIMEOUT_SECONDS = 10
+DEFAULT_GIT_MAX_OUTPUT_BYTES = 1_048_576
+DEFAULT_GIT_MAX_DIFF_BYTES = 512_000
+DEFAULT_GIT_MAX_FILES = 200
+DEFAULT_GIT_MAX_COMMITS = 50
 
 _TRUE_VALUES = {"1", "true", "t", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "f", "no", "off"}
@@ -150,6 +161,14 @@ class Settings:
     graph_neighborhood_nodes: int = DEFAULT_GRAPH_NEIGHBORHOOD_NODES
     graph_neighborhood_edges: int = DEFAULT_GRAPH_NEIGHBORHOOD_EDGES
 
+    # Read-only Git inspection limits (Phase 8.1).
+    git_executable: str = "git"
+    git_timeout_seconds: int = DEFAULT_GIT_TIMEOUT_SECONDS
+    git_max_output_bytes: int = DEFAULT_GIT_MAX_OUTPUT_BYTES
+    git_max_diff_bytes: int = DEFAULT_GIT_MAX_DIFF_BYTES
+    git_max_files: int = DEFAULT_GIT_MAX_FILES
+    git_max_commits: int = DEFAULT_GIT_MAX_COMMITS
+
     # AI configuration (Phase 5.3). Disabled by default; no provider is
     # constructed until the enable flag, a valid configuration and per-repo
     # consent all exist. The API key is environment-only and never serialized.
@@ -191,6 +210,12 @@ def build_settings(
     graph_max_edges: int | None = None,
     graph_neighborhood_nodes: int | None = None,
     graph_neighborhood_edges: int | None = None,
+    git_executable: str | None = None,
+    git_timeout_seconds: int | None = None,
+    git_max_output_bytes: int | None = None,
+    git_max_diff_bytes: int | None = None,
+    git_max_files: int | None = None,
+    git_max_commits: int | None = None,
     ai_enabled: bool | None = None,
     ai_provider: str | None = None,
     ai_model: str | None = None,
@@ -265,6 +290,61 @@ def build_settings(
             )
             if graph_neighborhood_edges is None
             else graph_neighborhood_edges
+        ),
+        git_executable=(
+            _read_env("REPO_ATLAS_GIT_EXECUTABLE", "git")
+            if git_executable is None
+            else git_executable.strip()
+        ),
+        git_timeout_seconds=(
+            _read_int(
+                "REPO_ATLAS_GIT_TIMEOUT_SECONDS",
+                DEFAULT_GIT_TIMEOUT_SECONDS,
+                minimum=1,
+                maximum=60,
+            )
+            if git_timeout_seconds is None
+            else git_timeout_seconds
+        ),
+        git_max_output_bytes=(
+            _read_int(
+                "REPO_ATLAS_GIT_MAX_OUTPUT_BYTES",
+                DEFAULT_GIT_MAX_OUTPUT_BYTES,
+                minimum=4_096,
+                maximum=8 * 1024 * 1024,
+            )
+            if git_max_output_bytes is None
+            else git_max_output_bytes
+        ),
+        git_max_diff_bytes=(
+            _read_int(
+                "REPO_ATLAS_GIT_MAX_DIFF_BYTES",
+                DEFAULT_GIT_MAX_DIFF_BYTES,
+                minimum=4_096,
+                maximum=8 * 1024 * 1024,
+            )
+            if git_max_diff_bytes is None
+            else git_max_diff_bytes
+        ),
+        git_max_files=(
+            _read_int(
+                "REPO_ATLAS_GIT_MAX_FILES",
+                DEFAULT_GIT_MAX_FILES,
+                minimum=10,
+                maximum=2_000,
+            )
+            if git_max_files is None
+            else git_max_files
+        ),
+        git_max_commits=(
+            _read_int(
+                "REPO_ATLAS_GIT_MAX_COMMITS",
+                DEFAULT_GIT_MAX_COMMITS,
+                minimum=1,
+                maximum=200,
+            )
+            if git_max_commits is None
+            else git_max_commits
         ),
         ai_enabled=(
             _read_bool("REPO_ATLAS_AI_ENABLED", False)

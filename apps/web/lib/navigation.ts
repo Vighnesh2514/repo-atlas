@@ -9,6 +9,7 @@ export interface NavItem {
 export const workspaceNavigation: readonly NavItem[] = [
   { label: "Dashboard", href: "/", icon: "dashboard" },
   { label: "Repositories", href: "/repositories", icon: "repositories" },
+  { label: "Git Changes", href: "/changes", icon: "branch" },
   { label: "Code Explorer", href: "/explorer", icon: "code" },
   { label: "Architecture Map", href: "/architecture", icon: "graph" },
   { label: "Impact Analysis", href: "/impact", icon: "branch" },

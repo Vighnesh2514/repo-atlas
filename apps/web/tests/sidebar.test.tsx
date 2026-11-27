@@ -27,6 +27,7 @@ describe("Sidebar", () => {
     for (const label of [
       "Dashboard",
       "Repositories",
+      "Git Changes",
       "Code Explorer",
       "Architecture Map",
       "Impact Analysis",

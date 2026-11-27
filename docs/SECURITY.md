@@ -146,7 +146,46 @@ dropped, secret patterns are redacted again, and only the packed window (not who
 - The UI labels statistics as **static analysis** and states that import edges are not verified
   function calls.
 
-### 3.4 Source retrieval and evidence (Phase 5.1)
+### 3.5 Git inspection (Phase 8.1)
+
+- Git is read-only. No add/commit/reset/checkout/clean/stash/merge/rebase/fetch/pull/push commands
+  are exposed or executed.
+- Git uses an absolute, server-controlled executable resolved from trusted settings. Request data can
+  never supply an executable or arbitrary command.
+- Commands use argument lists, never a shell, with an explicit validated `cwd`.
+- The environment is sanitized: inherited `GIT_*` variables are removed; prompts, askpass, pager,
+  optional locks, lazy fetch, system config and global config are disabled/controlled.
+- Config overrides disable fsmonitor, untracked cache, hooks, pager, external diff and text conversion.
+  Commands also pass `--no-ext-diff`, `--no-textconv`, `--no-pager`, `--no-optional-locks`,
+  `--no-replace-objects` and `--literal-pathspecs`.
+- Stdout/stderr are bounded, commands have timeouts and process trees are terminated on timeout.
+- Only exact-root worktrees whose Git metadata is contained inside the registered root are supported.
+  Nested roots, linked worktrees, `commondir` metadata, relocated common directories, external
+  gitdirs, external common directories and external object alternates are rejected. Bare repositories
+  and fake `.git` directories are rejected.
+- Git metadata is validated with the `.git` location/target, `rev-parse --absolute-git-dir`,
+  `rev-parse --git-common-dir`, a `commondir` presence check and `objects/info/alternates` in both the
+  Git directory and the common directory. The resolved Git and common directories must be the same
+  path. Symlinks/junctions are resolved and compared against the registered boundary; external
+  metadata paths are never returned.
+- Filesystem metadata checks run before `rev-parse --is-inside-work-tree`, so metadata redirection is
+  rejected before Git can open an untrusted object store. Metadata containment is revalidated before
+  object-reading Git commands. A local process that can mutate repository metadata concurrently with
+  a request remains a residual race; it cannot be fully eliminated without OS-level file locking.
+- Git object storage must remain inside the registered repository. Repositories with external object
+  stores or external alternates are rejected before any Git data is served.
+- Every Git path is repository-relative and validated; absolute paths, traversal and invalid UTF-8
+  paths are rejected or skipped with warnings.
+- Untracked-file previews use the existing `resolve_within_root` containment.
+- Tracked diffs and untracked previews are scanned across the complete bounded output for secret
+  patterns. Sensitive-filename protection checks both current and old rename paths.
+- Diffs are per-file and bounded. Binary content is never decoded or rendered as text.
+- Truncated `numstat` output marks additions/deletions unavailable with a warning.
+- Git stderr, environment variables, credentials and absolute worktree paths are never returned.
+- Read-only status can still refresh some index metadata; `GIT_OPTIONAL_LOCKS=0` and
+  `--no-optional-locks` minimize this. This limitation is documented.
+
+### 3.6 Source retrieval and evidence (Phase 5.1)
 
 - Search is repository-scoped: every query begins with a repository lookup and filters on
   `repo_id`; cross-repository paths return 404.
@@ -167,7 +206,7 @@ dropped, secret patterns are redacted again, and only the packed window (not who
 - Responses contain repository-relative paths only. Snippets are capped at 1,600 characters and
   evidence ranges at 500 lines.
 
-### 3.5 Context evidence validation (Phase 5.2)
+### 3.7 Context evidence validation (Phase 5.2)
 
 - Context candidates come only from repository-scoped queries; every selected item is re-resolved and
   read through `resolve_within_root`, so traversal and symlink/junction escapes remain blocked.

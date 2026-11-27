@@ -27,7 +27,13 @@ const roadmap = [
     delivered: true,
   },
   {
-    phase: "Phase 8",
+    phase: "Phase 8.1",
+    title: "Git change intelligence",
+    detail: "Secure read-only status, changed files, diffs and bounded local history.",
+    delivered: true,
+  },
+  {
+    phase: "Phase 9",
     title: "Hardening and release",
     detail: "Accessibility, performance validation and release polish.",
   },
@@ -38,7 +44,7 @@ export function RoadmapPanel() {
     <Panel className="overflow-hidden">
       <div className="border-b border-line px-5 py-4">
         <h2 className="text-sm font-medium text-ink">Build roadmap</h2>
-        <p className="mt-0.5 text-[11px] text-ink-faint">Phase 7 is the newest phase</p>
+        <p className="mt-0.5 text-[11px] text-ink-faint">Phase 8.1 is the newest phase</p>
       </div>
       <ul className="divide-y divide-line">
         {roadmap.map((item) => (

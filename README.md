@@ -5,9 +5,9 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 7 — Advanced Code Intelligence complete.** RepoAtlas now traces direct and
-> transitive reverse dependencies, reports dependency depth, cycles, symbol-name matches and potential
-> test candidates, and renders an interactive impact graph. AI remains disabled by default.
+> **Status: Phase 8.1 — Git change intelligence complete.** RepoAtlas now provides secure
+> read-only Git status, changed-file detection, staged/unstaged/untracked diffs and bounded local
+> commit history. Impact-backed change review and AI review remain later Phase 8 objectives.
 
 ---
 
@@ -16,6 +16,7 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Capability | Status |
 | --- | --- |
 | Repository Explorer | ✅ Import a local folder, scan structure, browse folders and files |
+| Git Changes | ✅ Read-only status, staged/unstaged/untracked diffs and bounded history |
 | Source viewer | ✅ Syntax highlighting, line numbers, read-only, parse status |
 | Code Intelligence | ✅ AST symbols, parameters, imports, exports, resolution status |
 | Symbol navigation | ✅ Outline, nested methods, repo-wide symbol search, jump-to-line highlight |
@@ -86,6 +87,12 @@ Copy-Item apps\web\.env.example apps\web\.env.local
 | `REPO_ATLAS_GRAPH_MAX_EDGES` | `apps/api/.env` | `300` | Overview edge limit |
 | `REPO_ATLAS_GRAPH_NEIGHBORHOOD_NODES` | `apps/api/.env` | `50` | Neighborhood node limit |
 | `REPO_ATLAS_GRAPH_NEIGHBORHOOD_EDGES` | `apps/api/.env` | `100` | Neighborhood edge limit |
+| `REPO_ATLAS_GIT_EXECUTABLE` | `apps/api/.env` | `git` | Trusted Git executable path/name |
+| `REPO_ATLAS_GIT_TIMEOUT_SECONDS` | `apps/api/.env` | `10` | Per-command Git timeout |
+| `REPO_ATLAS_GIT_MAX_OUTPUT_BYTES` | `apps/api/.env` | `1048576` | Bounded Git stdout |
+| `REPO_ATLAS_GIT_MAX_DIFF_BYTES` | `apps/api/.env` | `512000` | Per-file diff cap |
+| `REPO_ATLAS_GIT_MAX_FILES` | `apps/api/.env` | `200` | Changes page size cap |
+| `REPO_ATLAS_GIT_MAX_COMMITS` | `apps/api/.env` | `50` | History limit cap |
 | `REPO_ATLAS_AI_ENABLED` | `apps/api/.env` | `false` | Master AI switch |
 | `REPO_ATLAS_AI_PROVIDER` | `apps/api/.env` | `none` | `none`, `mock`, `openai_compatible` |
 | `REPO_ATLAS_AI_MODEL` | `apps/api/.env` | — | Provider model id |
@@ -122,6 +129,12 @@ before any source is sent, and returns citations that open the exact file and li
 transitive dependents, dependency depth, cycles, symbol-name import matches and potential test
 candidates. Reports label partial counts, mark ambiguous symbol-name matches and warn when a
 repository generation change makes the displayed report stale.
+
+The **Git Changes** workspace inspects an exact-root Git worktree without modifying it: current
+branch/HEAD, staged and unstaged changes, untracked files, bounded unified diffs and recent local
+commits. Git commands run with a sanitized environment, explicit argument lists, timeouts and output
+limits. Git metadata must stay inside the registered root; nested roots, linked worktrees and external
+gitdirs/alternates are rejected.
 
 ### AI assistant configuration
 
@@ -169,6 +182,10 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | POST | `/repos/{id}/index` | Run full indexing (structure + parsing), 202 |
 | GET | `/repos/{id}/index` | Latest run with structure and parse progress |
 | GET | `/repos/{id}/tree?path=` | One directory level |
+| GET | `/repos/{id}/git/status` | Read-only Git branch, HEAD, detached/empty state and change counts |
+| GET | `/repos/{id}/git/changes` | Staged/unstaged/untracked changed files with pagination |
+| GET | `/repos/{id}/git/diff?path=&scope=` | Bounded unified diff or untracked preview |
+| GET | `/repos/{id}/git/commits` | Bounded recent local commits and changed-file summaries |
 | GET | `/repos/{id}/file?path=` | Read a source file + parse metadata |
 | GET | `/repos/{id}/search?q=` | File/symbol/code search (`type`, `language`, `directory`, `page`, `page_size`) |
 | GET | `/repos/{id}/evidence?path=&start_line=&end_line=` | Validated source line range with staleness metadata |
@@ -251,6 +268,7 @@ repo-atlas/
 - [docs/PHASE-5.3-IMPLEMENTATION.md](docs/PHASE-5.3-IMPLEMENTATION.md) — Phase 5.3 Stages 1–2 build record
 - [docs/PHASE-6-IMPLEMENTATION.md](docs/PHASE-6-IMPLEMENTATION.md) — Phase 6 AI assistant build record
 - [docs/PHASE-7-IMPLEMENTATION.md](docs/PHASE-7-IMPLEMENTATION.md) — Phase 7 transitive impact build record
+- [docs/PHASE-8.1-IMPLEMENTATION.md](docs/PHASE-8.1-IMPLEMENTATION.md) — Phase 8.1 Git intelligence build record
 
 ## License
 
