@@ -192,6 +192,13 @@ export function GraphDetailsPanel({
           Open in Code Explorer
           <Icon name="arrow-right" className="size-3.5" />
         </Link>
+        <Link
+          href={`/impact?repo=${repoId}&path=${encodeURIComponent(node.path)}`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 text-xs font-medium text-ink-muted transition-colors hover:border-accent/40 hover:text-ink"
+        >
+          <Icon name="branch" className="size-3.5" />
+          Analyze impact
+        </Link>
         <Button
           variant="secondary"
           size="sm"

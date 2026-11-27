@@ -266,6 +266,10 @@ describe("ArchitectureView", () => {
       "href",
       "/explorer?repo=1&path=app.py",
     );
+    expect(screen.getByRole("link", { name: /analyze impact/i })).toHaveAttribute(
+      "href",
+      "/impact?repo=1&path=app.py",
+    );
     expect(screen.getByText("No resolved incoming imports.")).toBeInTheDocument();
     expect(screen.getByText("Non-drawn imports: 1")).toBeInTheDocument();
   });

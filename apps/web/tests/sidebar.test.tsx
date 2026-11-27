@@ -29,6 +29,7 @@ describe("Sidebar", () => {
       "Repositories",
       "Code Explorer",
       "Architecture Map",
+      "Impact Analysis",
       "AI Assistant",
       "Settings",
     ]) {

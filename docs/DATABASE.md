@@ -286,6 +286,8 @@ Phase 5.3 Stage 1 stores only per-repository consent metadata under
 `ai_consent:<repo_id>`: provider, model, configuration fingerprint and consent timestamp. It does not
 store the provider base URL, API key, source code, prompts or provider responses. Phase 6 adds **no
 schema changes** and no conversation persistence; assistant history is client-held session state.
+Phase 7 impact analysis also adds **no schema changes**; it reuses `files`, `symbols`, `edges` and the
+generation-keyed in-memory graph cache.
 
 ---
 

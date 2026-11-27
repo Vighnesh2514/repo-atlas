@@ -1,5 +1,6 @@
 # RepoAtlas — Development Plan
 
+**Phase 7 status: complete.** See [PHASE-7-IMPLEMENTATION.md](PHASE-7-IMPLEMENTATION.md).
 **Phase 6 status: complete.** See [PHASE-6-IMPLEMENTATION.md](PHASE-6-IMPLEMENTATION.md).
 **Phase 5.3 Stages 1–2 status: complete.** See
 [PHASE-5.3-ARCHITECTURE.md](PHASE-5.3-ARCHITECTURE.md) and
@@ -147,7 +148,7 @@ Seven phases. Each has an explicit gate; do not start the next one until the gat
 ```
 P1 Scaffold ──▶ P2 Explorer ──▶ P3 Code Intelligence ──▶ P4 Graph
                                       │
-                                      └──▶ P5 Impact ──▶ P6 AI ──▶ P7 Hardening
+                                      └──▶ P5 Impact (delivered as P7) ──▶ P6 AI ──▶ P8 Hardening
 ```
 
 ### Phase 1 — Scaffolding and environment
@@ -381,26 +382,28 @@ See [PHASE-5.3-IMPLEMENTATION.md](PHASE-5.3-IMPLEMENTATION.md) and
 
 Effort: 5–6 sessions.
 
-### Phase 5 — Impact analysis
+### Phase 5 — Impact analysis (delivered as Phase 7)
 
-**Status:** pending; Phase 5.3 does not depend on this API. The AI design uses the existing graph's
-direct inbound/outbound facts only.
+**Status: complete (27 November 2026).** Delivered as the Phase 7 reverse/transitive impact feature
+on top of the existing `RepositoryGraph`; no second graph or recursive CTE was needed.
 
-**Goal:** "what breaks if I change this?"
-
-Tasks
-1. `GET /api/repos/{id}/impact?path=&depth=&direction=inbound|outbound`.
-2. Recursive CTE with depth cap and cycle guard (see DATABASE.md §4.4).
-3. Response separates `verified` and `estimated`, each with `reason` and path chains.
-4. UI: impact panel on file/symbol selection; highlighted subgraph; verified/estimated counters.
-5. Export to Markdown/JSON.
+Delivered:
+1. `GET /api/v1/repos/{id}/impact?path=&symbol_id=&depth=&max_nodes=&max_edges=`.
+2. Reverse BFS over resolved local import edges with visited-node cycle safety, deterministic
+   ordering, depth/node/edge bounds and generation-aware graph-cache reuse.
+3. Direct and indirect dependents with depth, shortest dependency chain, import declarations,
+   verified/estimated confidence and explainable scores.
+4. Symbol-name matching against existing import declarations and AST symbols, explicitly not a call
+   graph; test candidates from path/name and reverse-dependency heuristics, not coverage claims.
+5. `/impact` UI with file search, symbol selection, depth control, summary, bounded React Flow
+   subgraph, direct/indirect/test lists and source deep links.
 
 Gate
-- Direct dependents correct for 5 hand-checked files in a real repo.
-- Depths 1–5 bounded; cycles terminate; no duplicate rows.
-- Visually and textually distinct verified vs estimated; totals reconcile with the graph.
+- Direct dependents correct for hand-checked fixtures; transitive depth and cycles bounded.
+- No duplicate nodes, deterministic ordering, repository isolation and no absolute path leakage.
+- Generation changes invalidate the cached graph; unresolved/external/ambiguous imports are excluded.
 
-Effort: 2 sessions.
+Effort: 4 sessions.
 
 ### Phase 6 — AI-powered codebase assistant
 
@@ -430,7 +433,34 @@ Gate
 
 Effort: 5 sessions.
 
-### Phase 7 — Hardening and release
+### Phase 7 — Advanced Code Intelligence: transitive impact
+
+**Status: complete (27 November 2026).**
+
+Delivered:
+1. Reverse dependency discovery over resolved local import edges.
+2. Bounded transitive traversal with visited-node cycle safety, duplicate elimination, depth/node/edge
+   limits and deterministic path/score ordering.
+3. Symbol impact by validating a symbol against the selected file and matching existing import
+   declaration names; file-level and symbol-name relationships are explicitly distinguished.
+4. Potential test candidates from test path/filename heuristics plus reverse-dependency reachability.
+5. Explainable per-file impact scores (direct/indirect depth, named imports, verified status, dependent
+   count, symbol-name match, test heuristic), labelled as ordering heuristics rather than probabilities.
+6. `/api/v1/repos/{id}/impact` and the integrated `/impact` workspace with file search, symbol selection,
+   depth control, summary metrics, interactive subgraph, source links and limitations.
+7. Backend and frontend tests for direct/transitive discovery, cycles, limits, cross-repo isolation,
+   generations, symbols, test candidates, deterministic ranking, rendering, graph selection and errors.
+8. Phase 7.1 corrections: self-dependency truncation metadata, ambiguous same-name symbol handling,
+   stale-report detection and refresh, transparent score caps, returned-vs-discovered counts and
+   propagation/context edge roles.
+
+Gate
+- All backend and frontend regression tests pass; lint, type-check and production build pass.
+- Static-analysis limitations are documented in the API response, UI and Phase 7 implementation record.
+
+Effort: 4 sessions.
+
+### Phase 8 — Hardening and release
 
 Tasks
 1. Full test pass; add missing tests for every resolver branch and DB query.

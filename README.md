@@ -5,10 +5,9 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 6 — AI-powered codebase assistant complete.** RepoAtlas indexes source, builds
-> architecture and dependency views, retrieves validated evidence, and answers repository questions
-> through a configured provider with a review-before-send consent flow, bounded context and
-> backend-validated citations. AI remains disabled by default.
+> **Status: Phase 7 — Advanced Code Intelligence complete.** RepoAtlas now traces direct and
+> transitive reverse dependencies, reports dependency depth, cycles, symbol-name matches and potential
+> test candidates, and renders an interactive impact graph. AI remains disabled by default.
 
 ---
 
@@ -29,8 +28,7 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | AI provider transport | ✅ Mock + OpenAI-compatible adapters, hardened stdlib transport |
 | AI assistant | ✅ Preview, consent, grounded answers, citations and follow-up questions |
 | Visual Architecture | ✅ Interactive React Flow graph, filters, search, neighborhoods, statistics |
-| Impact Analysis | ⏳ Phase 5 |
-| AI answers | ✅ Phase 6 — preview, provider answers and validated citations |
+| Impact Analysis | ✅ Reverse/transitive dependencies, depth, cycles, symbol matches and test candidates |
 
 ## Design principles
 
@@ -119,7 +117,11 @@ clicking one jumps to its exact line range. File search matches names and paths;
 supports symbol and FTS5 source-code modes with secure line-range evidence. The **Architecture Map**
 renders the dependency graph, supports folder/language filters, search, node/edge inspection, and
 node-neighborhood expansion. The **AI Assistant** retrieves validated evidence, shows a review dialog
-before any source is sent, and returns citations that open the exact file and line range.
+before any source is sent, and returns citations that open the exact file and line range. The
+**Impact Analysis** workspace traces resolved reverse imports from a file or symbol, including
+transitive dependents, dependency depth, cycles, symbol-name import matches and potential test
+candidates. Reports label partial counts, mark ambiguous symbol-name matches and warn when a
+repository generation change makes the displayed report stale.
 
 ### AI assistant configuration
 
@@ -187,6 +189,7 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/graph/search?q=` | Node search |
 | GET | `/repos/{id}/graph/nodes/{file_id}` | Node details, incoming/outgoing lists |
 | GET | `/repos/{id}/graph/neighborhood` | Selected node neighborhood (`file_id`, `depth`, `direction`) |
+| GET | `/repos/{id}/impact` | Bounded reverse/transitive impact (`path`, optional `symbol_id`, `depth`) |
 | GET | `/fs/roots`, `/fs/directories` | Folder-picker listing (directory names only) |
 
 `POST/GET /repos/{id}/scan` remain as hidden aliases for the Phase 2 frontend contract.
@@ -247,6 +250,7 @@ repo-atlas/
 - [docs/PHASE-5.3-ARCHITECTURE.md](docs/PHASE-5.3-ARCHITECTURE.md) — Phase 5.3 architecture
 - [docs/PHASE-5.3-IMPLEMENTATION.md](docs/PHASE-5.3-IMPLEMENTATION.md) — Phase 5.3 Stages 1–2 build record
 - [docs/PHASE-6-IMPLEMENTATION.md](docs/PHASE-6-IMPLEMENTATION.md) — Phase 6 AI assistant build record
+- [docs/PHASE-7-IMPLEMENTATION.md](docs/PHASE-7-IMPLEMENTATION.md) — Phase 7 transitive impact build record
 
 ## License
 

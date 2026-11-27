@@ -202,7 +202,7 @@ function asNumberMap(value: unknown, what: string): Record<string, number> {
   return result;
 }
 
-function parseDeclaration(value: unknown): GraphImportDeclaration {
+export function parseDeclaration(value: unknown): GraphImportDeclaration {
   const record = asRecord(value, "import declaration");
   return {
     module: asString(record.module, "import module"),
@@ -219,7 +219,7 @@ function parseDeclaration(value: unknown): GraphImportDeclaration {
   };
 }
 
-function parseNode(value: unknown): GraphNode {
+export function parseNode(value: unknown): GraphNode {
   const record = asRecord(value, "graph node");
   return {
     id: asNumber(record.id, "node id"),
@@ -241,7 +241,7 @@ function parseNode(value: unknown): GraphNode {
   };
 }
 
-function parseEdge(value: unknown): GraphEdge {
+export function parseEdge(value: unknown): GraphEdge {
   const record = asRecord(value, "graph edge");
   return {
     id: asString(record.id, "edge id"),

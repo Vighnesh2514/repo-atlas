@@ -127,6 +127,22 @@ dropped, secret patterns are redacted again, and only the packed window (not who
   reports truncation metadata, limiting memory and browser exposure for large repositories.
 - Filter parameters are validated (`directory` rejects absolute paths and traversal, `ext` is
   normalised, limits are range-checked); unknown repositories/nodes return 404.
+
+### 3.4 Impact analysis (Phase 7)
+
+- Impact reuses the generation-keyed `RepositoryGraph`; it does not read repository files or create a
+  second graph.
+- `path` is validated as a repository-relative path and resolved only against indexed graph nodes.
+  `symbol_id` must belong to the selected file and repository.
+- Responses contain repository-relative paths only; no absolute filesystem path or repository root is
+  returned.
+- Traversal is bounded by depth, returned node/edge limits and a 2,000-node discovery scan cap; it
+  reports returned vs discovered counts and truncation. Cycles terminate through a visited set and
+  are reported from strongly connected components.
+- Symbol-name ambiguity is reported explicitly; no unique-match score bonus is applied.
+- Edges are labelled `propagation` or `context`; contextual edges do not prove an impact path.
+- Only resolved local imports contribute to impact. Unresolved/external/ambiguous imports are excluded
+  and documented as limitations; static imports are never claimed to be runtime calls.
 - The UI labels statistics as **static analysis** and states that import edges are not verified
   function calls.
 

@@ -146,9 +146,21 @@ export function ExplorerView() {
           {formatCount(repository.file_count)} files · {formatCount(repository.directory_count)}{" "}
           folders · {formatCount(repository.symbol_count)} symbols
         </span>
+        {filePath ? (
+          <Link
+            href={`/impact?repo=${repository.id}&path=${encodeURIComponent(filePath)}`}
+            className="ml-auto inline-flex items-center gap-1 text-[11px] text-ink-muted transition-colors hover:text-ink"
+          >
+            <Icon name="branch" className="size-3.5" />
+            Analyze impact
+          </Link>
+        ) : null}
         <Link
           href="/repositories"
-          className="ml-auto text-[11px] text-ink-muted transition-colors hover:text-ink"
+          className={cn(
+            "text-[11px] text-ink-muted transition-colors hover:text-ink",
+            filePath ? "" : "ml-auto",
+          )}
         >
           Manage repositories
         </Link>

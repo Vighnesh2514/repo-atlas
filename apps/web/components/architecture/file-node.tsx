@@ -8,6 +8,13 @@ import { cn } from "@/lib/utils/cn";
 export type FileNodeData = {
   node: GraphNode;
   showUnresolved: boolean;
+  impact?: {
+    depth: number;
+    direct: boolean;
+    isTest: boolean;
+    score: number;
+    inCycle: boolean;
+  };
 } & Record<string, unknown>;
 
 export type FileFlowNode = Node<FileNodeData, "file">;
@@ -62,6 +69,40 @@ export function FileNode({ data, selected }: NodeProps<FileFlowNode>) {
           {node.in_degree} in · {node.out_degree} out
         </span>
       </div>
+
+      {data.impact ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[8px]">
+          <span
+            className={cn(
+              "rounded border px-1 py-0.5 uppercase tracking-wide",
+              data.impact.depth === 0
+                ? "border-accent/30 bg-accent/10 text-accent-strong"
+                : data.impact.direct
+                  ? "border-ok/25 bg-ok/10 text-ok"
+                  : "border-line bg-surface-raised text-ink-faint",
+            )}
+          >
+            {data.impact.depth === 0
+              ? "selected"
+              : data.impact.direct
+                ? "direct"
+                : `depth ${data.impact.depth}`}
+          </span>
+          <span className="rounded border border-line px-1 py-0.5 font-mono text-ink-muted">
+            score {data.impact.score}
+          </span>
+          {data.impact.isTest ? (
+            <span className="rounded border border-warn/25 bg-warn/10 px-1 py-0.5 text-warn">
+              test
+            </span>
+          ) : null}
+          {data.impact.inCycle ? (
+            <span className="rounded border border-danger/25 bg-danger/10 px-1 py-0.5 text-danger">
+              cycle
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="mt-1 flex items-center gap-1.5">
         <span className="rounded border border-line px-1 py-0.5 text-[8px] uppercase tracking-wide text-ink-faint">

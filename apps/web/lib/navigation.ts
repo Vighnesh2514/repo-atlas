@@ -11,6 +11,7 @@ export const workspaceNavigation: readonly NavItem[] = [
   { label: "Repositories", href: "/repositories", icon: "repositories" },
   { label: "Code Explorer", href: "/explorer", icon: "code" },
   { label: "Architecture Map", href: "/architecture", icon: "graph" },
+  { label: "Impact Analysis", href: "/impact", icon: "branch" },
   { label: "AI Assistant", href: "/assistant", icon: "sparkles" },
 ];
 

@@ -208,6 +208,10 @@ describe("ExplorerView", () => {
       expect(document.body.textContent).toContain("export function run()");
     });
     expect(document.body.textContent).toContain("Read-only");
+    expect(screen.getByRole("link", { name: /analyze impact/i })).toHaveAttribute(
+      "href",
+      "/impact?repo=1&path=src%2Fapp.ts",
+    );
   });
 
   it("shows a retryable viewer error", async () => {

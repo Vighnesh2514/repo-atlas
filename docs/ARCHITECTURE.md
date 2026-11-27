@@ -36,10 +36,11 @@ talks to one origin, cookies/CSRF stay simple, and no CORS configuration is need
 
 | Area | Responsibility |
 | --- | --- |
-| `app/` | App Router routes: `/` (dashboard), `/repositories`, `/explorer`, `/architecture`, `/assistant`, `/settings` |
+| `app/` | App Router routes: `/` (dashboard), `/repositories`, `/explorer`, `/architecture`, `/impact`, `/assistant`, `/settings` |
 | `components/tree/` | Virtualized, lazily loaded file tree |
 | `components/code/` | Read-only code viewer with line anchors and highlighting |
 | `components/architecture/` | React Flow canvas, file nodes, graph details, statistics panel |
+| `components/impact/` | Impact controls, bounded React Flow subgraph, dependent/test lists and score details |
 | `components/assistant/` | Conversation surface, answer/claim/citation renderer, preview/consent dialog |
 | `components/ui/` | Design-system primitives (buttons, panels, tabs, badges, dialogs) |
 | `lib/api/` | Typed fetch client; single place where endpoints are declared |
@@ -67,11 +68,12 @@ apps/api/app/
 ├── services/            # repository CRUD, tree/search queries, file reads, evidence/context building
 ├── indexer/             # filters, streaming scanner, scan orchestration, chunk indexer
 ├── parsers/             # tree-sitter adapters per language (Phase 3)
-├── analysis/            # import resolver, tsconfig, NetworkX graph + cache
+├── analysis/            # import resolver, tsconfig, NetworkX graph + cache, impact closure
 │   ├── resolver.py
 │   ├── tsconfig.py
 │   ├── graph.py
-│   └── graph_cache.py
+│   ├── graph_cache.py
+│   └── impact.py
 └── ai/                  # config, consent, intent, prompting, answers, service, providers
 ```
 
@@ -264,7 +266,7 @@ GET    /api/v1/repos/{id}/graph/edges paged resolved edges                      
 GET    /api/v1/repos/{id}/graph/search node name/path search                            (Phase 4)
 GET    /api/v1/repos/{id}/graph/nodes/{file_id} node + in/out relationships             (Phase 4)
 GET    /api/v1/repos/{id}/graph/neighborhood selected node neighborhood                 (Phase 4)
-GET    /api/v1/repos/{id}/impact     inbound dependents + confidence                    (Phase 5)
+GET    /api/v1/repos/{id}/impact     bounded reverse/transitive impact closure            (Phase 7)
 GET    /api/v1/repos/{id}/ai/status  provider configuration + consent status            (Phase 6)
 POST   /api/v1/repos/{id}/ai/consent grant / DELETE to revoke per-repository consent    (Phase 6)
 POST   /api/v1/repos/{id}/ai/preview local evidence + exact prompt preview, no egress   (Phase 6)
@@ -273,6 +275,10 @@ POST   /api/v1/repos/{id}/ai/ask     grounded answer + backend-validated citatio
 
 All endpoints live under the versioned `/api/v1` prefix. Non-`/api` FastAPI surfaces
 (`/api/docs`, `/api/openapi.json`) are documented separately and expose no configuration.
+
+The Phase 7 impact response distinguishes returned nodes from discovered totals, labels
+`propagation` versus `context` edges, marks ambiguous same-name symbol matches, and returns the graph
+generation so the UI can warn about stale reports.
 
 Errors are uniform:
 
