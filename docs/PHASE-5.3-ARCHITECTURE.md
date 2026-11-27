@@ -1,15 +1,15 @@
 # Phase 5.3 — AI-Powered Codebase Understanding
 
-**Status:** approved; **Stages 1–2 implemented**, Stages 3–7 not implemented.
-**Date:** 26 November 2026
+**Status:** approved and fully delivered. Stages 1–2 established configuration, consent and provider
+transport; Phase 6 implemented the remaining grounding, prompt, ask, citation and assistant work on
+this design. See [PHASE-6-IMPLEMENTATION.md](PHASE-6-IMPLEMENTATION.md).
 **Prerequisite:** Phase 5.2 (validated evidence and context building) is complete at
 `c5ea77e`.
 
 This document audits the existing system and specifies the design for provider-independent,
-evidence-grounded question answering. It deliberately does **not** add an LLM prompt pipeline,
-streaming or conversation persistence. Stages 1–2 add AI configuration, status, consent, a provider
-protocol, a deterministic mock, an OpenAI-compatible adapter and a hardened transport; grounding,
-prompt assembly, `/ask`, citations and the assistant UI remain future work.
+evidence-grounded question answering. It deliberately did **not** add streaming or conversation
+persistence. Grounding, prompt assembly, `/ai/preview`, `/ai/ask`, citations and the assistant UI were
+deferred at the time of writing and are now implemented in Phase 6.
 
 ## Approval record
 
@@ -23,13 +23,13 @@ Approved on 26 November 2026:
 
 Stage 1 scope (implemented): AI disabled by default, provider-configuration validation, AI status,
 per-repository consent creation/deletion, configuration fingerprinting, safe errors and tests.
-Provider networking, grounding, prompt assembly, `/ask`, citation validation and the assistant UI
-remain unimplemented.
+Stage 2 added provider networking and transport. Grounding, prompt assembly, `/ai/preview`, `/ai/ask`,
+citation validation and the assistant UI were delivered in Phase 6.
 
 Stage 2 scope (implemented): provider protocol, deterministic mock provider, OpenAI-compatible
 chat-completions adapter, hardened standard-library transport, normalized provider errors, bounded
-rate-limit retry and provider tests. There is still no `/ask`, prompt builder, grounding bundle,
-citation validation or source-transmission endpoint.
+rate-limit retry and provider tests. The ask workflow, prompt builder, grounding bundle, citation
+validation and source-transmission endpoint were subsequently delivered in Phase 6.
 
 ---
 
@@ -365,9 +365,10 @@ Consent is the legal/privacy record; the preview hash prevents silent drift on f
 - Secret-shaped questions are rejected (`400 question_contains_secret`), not silently redacted.
 - Excluded evidence never enters the prompt, not even as IDs or paths.
 - Provider errors are normalized; upstream response bodies and headers are never returned.
-- **Stage 1–2 implementation note:** status and consent endpoints exist and never call a provider.
-  The provider adapters/transport exist for tests and future stages, but `/ask` and `/ask/preview`
-  are not implemented, so there is still no source-egress path.
+- **Implementation note:** the shipped routes are `/ai/status`, `/ai/consent`, `/ai/preview` and
+  `/ai/ask`. Phase 6 connects the provider adapters/transport to `/ai/ask` behind the consent,
+  preview and final secret gates, so this document's `/ask` and `/ask/preview` names refer to those
+  final endpoints.
 - Logs contain provider name, model, latency, token counts, evidence count, status and request ID only.
   They never contain the question, source snippets, prompt or provider response.
 - The API key is never serialized: no Pydantic field, status field, error detail or log field.

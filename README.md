@@ -5,11 +5,10 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 5.2 complete; Phase 5.3 Stages 1–2 (AI configuration, consent and provider transport)
-> complete.** The explorer parses source, resolves dependencies, renders a bounded architecture graph,
-> searches code through FTS5, and prepares deterministic, hash-validated evidence. AI provider
-> transport exists but is not connected to an endpoint; `/ask`, citation validation and the assistant
-> UI are **not implemented yet**, and AI remains disabled by default.
+> **Status: Phase 6 — AI-powered codebase assistant complete.** RepoAtlas indexes source, builds
+> architecture and dependency views, retrieves validated evidence, and answers repository questions
+> through a configured provider with a review-before-send consent flow, bounded context and
+> backend-validated citations. AI remains disabled by default.
 
 ---
 
@@ -27,10 +26,11 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Secure evidence | ✅ Validated, repository-contained line ranges; stale/deleted detection |
 | Context preparation | ✅ Deterministic ranking, deduplication, hash-validated evidence, explicit budgets |
 | AI config & consent | ✅ Disabled by default; provider validation, status and per-repository consent |
-| AI provider transport | ✅ Mock + OpenAI-compatible adapters, hardened stdlib transport (internal only) |
+| AI provider transport | ✅ Mock + OpenAI-compatible adapters, hardened stdlib transport |
+| AI assistant | ✅ Preview, consent, grounded answers, citations and follow-up questions |
 | Visual Architecture | ✅ Interactive React Flow graph, filters, search, neighborhoods, statistics |
 | Impact Analysis | ⏳ Phase 5 |
-| AI answers | ⏳ Phase 5.3 Stages 2+ |
+| AI answers | ✅ Phase 6 — preview, provider answers and validated citations |
 
 ## Design principles
 
@@ -118,8 +118,37 @@ tab in the explorer shows the current file's outline and searches symbols across
 clicking one jumps to its exact line range. File search matches names and paths; the search API also
 supports symbol and FTS5 source-code modes with secure line-range evidence. The **Architecture Map**
 renders the dependency graph, supports folder/language filters, search, node/edge inspection, and
-node-neighborhood expansion. The context API ranks and validates evidence for a question without
-calling any provider.
+node-neighborhood expansion. The **AI Assistant** retrieves validated evidence, shows a review dialog
+before any source is sent, and returns citations that open the exact file and line range.
+
+### AI assistant configuration
+
+AI is disabled by default. Set the provider variables in `apps/api/.env` and restart the API:
+
+```dotenv
+# OpenAI-compatible provider
+REPO_ATLAS_AI_ENABLED=true
+REPO_ATLAS_AI_PROVIDER=openai_compatible
+REPO_ATLAS_AI_MODEL=your-model-id
+REPO_ATLAS_AI_BASE_URL=https://your-provider.example/v1
+REPO_ATLAS_AI_API_KEY=your-key
+```
+
+```dotenv
+# Ollama through its OpenAI-compatible endpoint (no API key needed for loopback)
+REPO_ATLAS_AI_ENABLED=true
+REPO_ATLAS_AI_PROVIDER=openai_compatible
+REPO_ATLAS_AI_MODEL=llama3.2
+REPO_ATLAS_AI_BASE_URL=http://127.0.0.1:11434/v1
+```
+
+`REPO_ATLAS_AI_TIMEOUT_SECONDS`, `REPO_ATLAS_AI_MAX_CONTEXT_TOKENS`,
+`REPO_ATLAS_AI_MAX_OUTPUT_TOKENS`, `REPO_ATLAS_AI_TEMPERATURE` and `REPO_ATLAS_AI_MAX_RETRIES`
+control the request budget. The mock provider is for development and tests only and is rejected in
+production. After changing provider configuration, grant consent again for each repository.
+
+See [docs/PHASE-6-IMPLEMENTATION.md](docs/PHASE-6-IMPLEMENTATION.md) for the preview/ask workflow and
+security details.
 
 API docs: <http://127.0.0.1:8000/api/docs>
 
@@ -145,6 +174,8 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/ai/status` | AI enabled/provider/consent status (no secrets) |
 | POST | `/repos/{id}/ai/consent` | Grant per-repository AI consent bound to config fingerprint |
 | DELETE | `/repos/{id}/ai/consent` | Revoke per-repository AI consent |
+| POST | `/repos/{id}/ai/preview` | Preview evidence, prompt, provider, budgets and consent; no transmission |
+| POST | `/repos/{id}/ai/ask` | Ask a grounded question and return validated citations |
 | GET | `/repos/{id}/symbols` | `path`/`q`/`kind`/`limit` filters |
 | GET | `/repos/{id}/imports?path=` | Imports and re-exports declared by a file |
 | GET | `/repos/{id}/dependencies?path=&direction=` | Outbound/inbound edges + status summary |
@@ -215,6 +246,7 @@ repo-atlas/
 - [docs/PHASE-5.2-IMPLEMENTATION.md](docs/PHASE-5.2-IMPLEMENTATION.md) — Phase 5.2 build record
 - [docs/PHASE-5.3-ARCHITECTURE.md](docs/PHASE-5.3-ARCHITECTURE.md) — Phase 5.3 architecture
 - [docs/PHASE-5.3-IMPLEMENTATION.md](docs/PHASE-5.3-IMPLEMENTATION.md) — Phase 5.3 Stages 1–2 build record
+- [docs/PHASE-6-IMPLEMENTATION.md](docs/PHASE-6-IMPLEMENTATION.md) — Phase 6 AI assistant build record
 
 ## License
 

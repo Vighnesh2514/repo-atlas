@@ -19,7 +19,7 @@ export default function DashboardPage() {
         eyebrow="Workspace overview"
         title="Dashboard"
         description="Understand a codebase you have never seen: structure, dependencies and impact — kept entirely on this machine."
-        actions={<Badge tone="accent">Phase 4 · Architecture</Badge>}
+        actions={<Badge tone="accent">Phase 6 · AI Assistant</Badge>}
       />
 
       <WorkspaceMetrics />

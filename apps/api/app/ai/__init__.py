@@ -1,5 +1,6 @@
 """AI configuration, consent, grounding, prompt assembly and provider adapters.
 
-Phase 5.3 Stage 1 only provides configuration validation and per-repository
-consent. No provider networking or generation exists yet.
+Configuration validates provider settings and exposes consent-bound fingerprints;
+the service layer builds grounded prompts, previews them, invokes a configured
+provider after consent and validates citations.
 """

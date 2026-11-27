@@ -9,14 +9,21 @@ const roadmap = [
     delivered: true,
   },
   {
-    phase: "Phase 5",
-    title: "Impact analysis",
-    detail: "Inbound dependents with verified vs estimated edges.",
+    phase: "Phase 5.1–5.3",
+    title: "Retrieval and AI foundation",
+    detail: "Search, validated evidence, context construction, providers and consent.",
+    delivered: true,
   },
   {
     phase: "Phase 6",
     title: "AI assistant",
-    detail: "Grounded answers with file and line citations.",
+    detail: "Grounded answers, previews, citations and follow-up questions.",
+    delivered: true,
+  },
+  {
+    phase: "Phase 7",
+    title: "Hardening and release",
+    detail: "Accessibility, performance validation and release polish.",
   },
 ];
 
@@ -25,7 +32,7 @@ export function RoadmapPanel() {
     <Panel className="overflow-hidden">
       <div className="border-b border-line px-5 py-4">
         <h2 className="text-sm font-medium text-ink">Build roadmap</h2>
-        <p className="mt-0.5 text-[11px] text-ink-faint">Phase 4 is the newest phase</p>
+        <p className="mt-0.5 text-[11px] text-ink-faint">Phase 6 is the newest phase</p>
       </div>
       <ul className="divide-y divide-line">
         {roadmap.map((item) => (

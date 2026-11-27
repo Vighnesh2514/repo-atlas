@@ -14,7 +14,7 @@ export function ImportCta() {
             Register a local folder and scan its structure
           </p>
         </div>
-        <Badge tone="accent">Phase 3</Badge>
+        <Badge tone="accent">Local-first</Badge>
       </div>
 
       <div className="grid-backdrop p-6">

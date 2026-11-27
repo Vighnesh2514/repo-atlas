@@ -1,6 +1,6 @@
 """Provider factory.
 
-The factory is the only supported way to construct a provider from Stage 1
+The factory is the only supported way to construct a provider from validated AI
 configuration. It refuses disabled/misconfigured configuration and refuses the
 mock provider in production.
 """

@@ -1,7 +1,7 @@
 """AI configuration validation and provider-configuration fingerprinting.
 
-Stage 1 deliberately does not create or call a provider. It only decides whether
-the environment configuration is usable, reports safe configuration status and
+This module does not create or call a provider. It only decides whether the
+environment configuration is usable, reports safe configuration status and
 provides the stable fingerprint that consent is bound to.
 
 The API key is never included in the fingerprint, status payload or errors.

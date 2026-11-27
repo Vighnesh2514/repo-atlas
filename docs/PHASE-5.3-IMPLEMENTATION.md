@@ -1,10 +1,11 @@
 # Phase 5.3 Stages 1–2 — AI Configuration, Consent and Provider Transport
 
 **Date:** 26 November 2026
-**Status:** Stages 1–2 complete. Stages 3–7 are **not implemented**.
+**Status:** Stages 1–2 complete. Stages 3–7 were delivered in Phase 6.
 **Scope Stage 1:** AI configuration, provider validation, AI status and per-repository consent.
 **Scope Stage 2:** provider protocol, mock provider, OpenAI-compatible adapter and hardened
-standard-library transport. No `/ask`, prompt builder, citations, streaming or source transmission.
+standard-library transport. Prompt building, citations, streaming and source transmission followed in
+Phase 6.
 
 Architecture: [PHASE-5.3-ARCHITECTURE.md](PHASE-5.3-ARCHITECTURE.md).
 
@@ -399,14 +400,16 @@ Existing Phase 1–5.2 suites remain unchanged and green.
 
 ## 10. Limitations at the end of Stage 2
 
-1. There is no `/ask`, `/ask/preview`, prompt builder, grounding bundle or citation validator.
-2. No source-code transmission workflow exists; the provider layer is not connected to an endpoint.
-3. There is no assistant frontend; `/assistant` remains a placeholder.
+These describe the state at the Stage 2 checkpoint; Phase 6 addressed items 1–3 and 6.
+
+1. There was no `/ai/ask`, `/ai/preview`, prompt builder, grounding bundle or citation validator.
+2. No source-code transmission workflow existed; the provider layer was not connected to an endpoint.
+3. There was no assistant frontend; `/assistant` was a placeholder.
 4. Conversation persistence, non-code document indexing and streaming remain deferred.
 5. Retries are intentionally limited to rate-limit responses with a valid finite `Retry-After`;
    timeouts, network failures and 5xx are not retried.
-6. Provider context-window limits are not enforced here; Stage 3 must use Stage 1
-   `max_context_tokens` when building prompts.
+6. Provider context-window limits were not enforced at this checkpoint; Phase 6 uses
+   `max_context_tokens` when building and validating prompts.
 7. Consent metadata is stored in local SQLite; it contains no key or source.
 8. Status intentionally exposes provider/model names for the consent UI, but never keys or endpoints.
 9. Body reads are capped at 1 MiB and aggregate response headers at 64 KiB; the standard library
@@ -418,7 +421,8 @@ Existing Phase 1–5.2 suites remain unchanged and green.
 
 ## 11. Next stage
 
-Stage 3 is **not started** and requires approval. It will add the grounding bundle and prompt
-builder, still without `/ask` source transmission unless the later approval explicitly includes it.
-Provider networking must remain behind the consent/preview and final secret gates.
+Stages 3–7 were delivered as **Phase 6**; see
+[PHASE-6-IMPLEMENTATION.md](PHASE-6-IMPLEMENTATION.md). The grounding bundle, prompt builder,
+`/ai/preview`, `/ai/ask`, citation validation and assistant UI all remain behind the consent, preview
+and final secret gates described here.
 

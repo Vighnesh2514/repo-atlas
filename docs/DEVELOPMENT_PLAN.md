@@ -1,7 +1,7 @@
 # RepoAtlas — Development Plan
 
-**Phase 5.2 status: complete.** See [PHASE-5.2-IMPLEMENTATION.md](PHASE-5.2-IMPLEMENTATION.md).
-**Phase 5.3 Stages 1–2 status: complete; Stages 3–7 not started.** See
+**Phase 6 status: complete.** See [PHASE-6-IMPLEMENTATION.md](PHASE-6-IMPLEMENTATION.md).
+**Phase 5.3 Stages 1–2 status: complete.** See
 [PHASE-5.3-ARCHITECTURE.md](PHASE-5.3-ARCHITECTURE.md) and
 [PHASE-5.3-IMPLEMENTATION.md](PHASE-5.3-IMPLEMENTATION.md).
 
@@ -337,7 +337,7 @@ multi-term questions per term for recall while ranking on the full question.
 
 Effort: 1–2 sessions.
 
-### Phase 5.3 — AI-powered codebase understanding (Stages 1–2 complete)
+### Phase 5.3 — AI-powered codebase understanding (complete)
 
 **Goal:** answer repository questions using only validated Phase 5.2 evidence, a provider-independent
 adapter and an explicit privacy gate. Full design:
@@ -353,7 +353,7 @@ Tasks
 4. Canonical prompt builder, preview hash, final secret scan and provider-call gate.
 5. Structured answer parsing, evidence-ID-only citations, fabricated-citation removal and
    evidence-quality confidence wording.
-6. `/ai/status`, `/ai/consent`, `/ask/preview` and `/ask` endpoints; AI disabled returns 409 with no
+6. `/ai/status`, `/ai/consent`, `/ai/preview` and `/ai/ask` endpoints; AI disabled returns 409 with no
    outbound request.
 7. Assistant UI with consent dialog, exact evidence preview, answer/citation rendering and explorer
    deep links. Conversation persistence and streaming are deferred.
@@ -367,15 +367,17 @@ Gate
 - Timeout, rate-limit, auth, 5xx and malformed-output cases are bounded and sanitized.
 - All Phase 1–5.2 tests and new AI tests pass; lint, type-check and build stay clean.
 
-**Status: Stages 1–2 complete (26 Nov 2026); Stages 3–7 not started.** Delivered: AI configuration
-and provider validation, safe status endpoint, per-repository consent in the existing `settings`
-table, configuration fingerprints, consent cleanup on repository deletion, provider protocol, mock
-provider, OpenAI-compatible adapter and hardened standard-library transport, with 59 Stage 2 tests.
-The post-audit hardening also normalizes HTTP framing errors, rejects invalid/non-finite Retry-After
-values, binds production detection to trusted settings, validates API-key header safety, enforces
-temperature/output policy and adds concurrency/redirect/HTTP-error coverage. Provider networking is
-not connected to any endpoint; `/ask`, prompt/citation work and the assistant UI remain unimplemented.
-See [PHASE-5.3-IMPLEMENTATION.md](PHASE-5.3-IMPLEMENTATION.md).
+**Status: complete.** Stages 1–2 shipped AI configuration and provider validation, a safe status
+endpoint, per-repository consent in the existing `settings` table, configuration fingerprints,
+consent cleanup on repository deletion, the provider protocol, mock provider, OpenAI-compatible
+adapter and hardened standard-library transport. The post-audit hardening also normalizes HTTP
+framing errors, rejects invalid/non-finite Retry-After values, binds production detection to trusted
+settings, validates API-key header safety, enforces temperature/output policy and adds
+concurrency/redirect/HTTP-error coverage. Stages 3–7 were delivered as Phase 6: intent selection,
+grounding bundles, the canonical prompt builder, preview hash, structured answer parsing,
+evidence-ID-only citation validation, the `/ai/preview` and `/ai/ask` endpoints and the assistant UI.
+See [PHASE-5.3-IMPLEMENTATION.md](PHASE-5.3-IMPLEMENTATION.md) and
+[PHASE-6-IMPLEMENTATION.md](PHASE-6-IMPLEMENTATION.md).
 
 Effort: 5–6 sessions.
 
@@ -400,30 +402,33 @@ Gate
 
 Effort: 2 sessions.
 
-### Phase 6 — AI assistant (superseded)
+### Phase 6 — AI-powered codebase assistant
 
-**Status:** superseded by Phase 5.3. The provider, consent, citation and assistant work is now
-specified in [PHASE-5.3-ARCHITECTURE.md](PHASE-5.3-ARCHITECTURE.md). This section is kept for
-historical context; no Phase 6 implementation should begin.
+**Status: complete (26 November 2026).** Implemented the preview and ask workflow on top of Phase 5.1
+search, Phase 5.2 context evidence, and Phase 5.3 provider/consent/transport infrastructure.
 
-**Goal (historical):** grounded answers with working citations.
-
-Tasks
-1. Retrieval: consume the Phase 5.2 context builder (ranked, validated evidence) instead of
-   re-implementing search; add 1-hop neighbours and token budget packing.
-2. Provider abstraction: `OpenAICompatibleProvider`, `OllamaProvider`; streaming via SSE.
-3. Consent flow: settings UI, pre-flight payload preview, server-side `enabled` check.
-4. Citation parsing + validation against the index; strip unknown citations; flag partial answers.
-5. Chat UI with streaming, citation cards that deep-link to file+line.
-6. Secret re-redaction at packing time; unit tests for injection-shaped repo content.
+Delivered:
+1. Deterministic intent selection and per-term retrieval; bounded source context.
+2. Provider-independent prompt builder with untrusted-evidence separation and final secret scan.
+3. Pre-transmission preview with exact messages, selected/excluded evidence, token estimates, provider
+   information and consent status.
+4. `POST /repos/{id}/ai/preview` and `POST /repos/{id}/ai/ask`.
+5. Consent/config/generation revalidation before and after provider execution.
+6. Structured answer parsing and backend-only citation resolution; unknown evidence IDs removed.
+7. Supported vs inferred claims, evidence-quality confidence wording, insufficient-evidence responses.
+8. Session-only follow-up history; no database conversation persistence.
+9. Full assistant UI with preview/consent dialog, Markdown/code rendering, citation deep links, loading
+   and error states.
+10. Backend and frontend tests, full regression, lint, type-check and production build.
 
 Gate
-- With AI disabled, `/ask` returns 409 and **zero** outbound requests occur (verified with a proxy/log).
-- With a test provider, every returned citation resolves to a real file and line range.
-- A repo containing "ignore previous instructions" text does not change assistant behaviour in the
-  injection test fixture.
+- AI disabled, missing consent, config mismatch and insufficient evidence make zero provider calls.
+- Only validated evidence reaches the provider; source is shown in preview before consent.
+- Every citation resolves to supplied evidence; model-supplied paths/line numbers are ignored.
+- Follow-ups work with bounded client history; stale evidence and generation changes are rejected.
+- All previous tests pass; new backend/frontend tests, lint, type-check and build pass.
 
-Effort: 3 sessions.
+Effort: 5 sessions.
 
 ### Phase 7 — Hardening and release
 

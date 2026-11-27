@@ -1,13 +1,9 @@
-"""AI configuration and consent endpoints (Phase 5.3 Stage 1).
-
-Stage 1 intentionally has no provider call, question endpoint, prompt builder or
-network transport. These endpoints only expose safe configuration status and
-manage per-repository consent.
-"""
+"""AI configuration, consent, preview and question-answering endpoints."""
 
 from __future__ import annotations
 
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -18,6 +14,8 @@ from app.ai.consent import (
     grant_consent,
     revoke_consent,
 )
+from app.ai.service import ask_question, preview_request
+from app.api.v1.context import EvidenceResponse, ExcludedEvidenceResponse
 from app.core.config import Settings
 from app.db.session import get_db
 from app.services.repos import get_repository_row
@@ -60,6 +58,137 @@ class ConsentRequest(BaseModel):
     acknowledge_source_transmission: bool = Field(
         description="The user explicitly acknowledges that repository source will be sent."
     )
+
+
+class HistoryMessageRequest(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2_000)
+
+
+class AIRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1_000)
+    history: list[HistoryMessageRequest] = Field(default_factory=list, max_length=6)
+    language: str | None = Field(default=None, max_length=40)
+    directory: str | None = Field(default=None, max_length=4096)
+
+
+class AIAskRequest(AIRequest):
+    preview_hash: str | None = Field(
+        default=None,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+        description="Optional preview hash; when supplied it must match the rebuilt prompt.",
+    )
+
+
+class AIProviderResponse(BaseModel):
+    name: str
+    model: str | None
+    local: bool
+
+
+class AIConsentPreviewResponse(BaseModel):
+    required: bool
+    consented: bool
+    current: bool
+    consented_at: str | None
+    config_fingerprint: str
+
+
+class AIContextStatsResponse(BaseModel):
+    generation: int
+    evidence_count: int
+    estimated_tokens: int
+    completeness: str
+    warnings: list[str]
+
+
+class AIPromptMessageResponse(BaseModel):
+    role: str
+    content: str
+
+
+class AIIntentResponse(BaseModel):
+    name: str
+    reason: str
+
+
+class AIPreviewResponse(BaseModel):
+    repo_id: int
+    question: str
+    intent: AIIntentResponse
+    can_send: bool
+    blocking_reasons: list[str]
+    provider: AIProviderResponse
+    consent: AIConsentPreviewResponse
+    evidence: list[EvidenceResponse]
+    excluded_evidence: list[ExcludedEvidenceResponse]
+    context: AIContextStatsResponse
+    messages: list[AIPromptMessageResponse]
+    estimated_prompt_tokens: int
+    max_context_tokens: int
+    max_output_tokens: int
+    payload_hash: str
+    structural_facts: list[str]
+    limitations: list[str]
+    warnings: list[str]
+
+
+class AICitationResponse(BaseModel):
+    evidence_id: str
+    path: str
+    start_line: int
+    end_line: int
+    language: str | None
+    evidence_type: str | None
+    symbol: str | None
+
+
+class AIClaimResponse(BaseModel):
+    text: str
+    support: Literal["supported", "inferred"]
+    evidence_ids: list[str]
+    citations: list[AICitationResponse]
+
+
+class AIConfidenceResponse(BaseModel):
+    label: Literal["high", "medium", "low", "insufficient"]
+    reason: str
+
+
+class AIAnswerResponse(BaseModel):
+    direct_answer: str
+    explanation: str | None
+    claims: list[AIClaimResponse]
+    confidence: AIConfidenceResponse
+    missing_evidence: str | None
+
+
+class AIUsageResponse(BaseModel):
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    estimated: bool
+
+
+class AIAskResponse(BaseModel):
+    repo_id: int
+    question: str
+    intent: AIIntentResponse
+    status: Literal["answered", "insufficient_evidence"]
+    generation: int
+    answer: AIAnswerResponse
+    citations: list[AICitationResponse]
+    evidence_ids: list[str]
+    context: AIContextStatsResponse
+    limitations: list[str]
+    warnings: list[str]
+    provider: AIProviderResponse | None
+    usage: AIUsageResponse | None
+    preview_hash: str
+
+
+def _history_dicts(history: list[HistoryMessageRequest]) -> list[dict[str, str]]:
+    return [{"role": item.role, "content": item.content} for item in history]
 
 
 def _status(
@@ -133,3 +262,48 @@ def delete_ai_consent(
 ) -> dict[str, object]:
     revoke_consent(connection, repo_id)
     return _status(connection, repo_id, request.app.state.settings)
+
+
+@router.post(
+    "/{repo_id}/ai/preview",
+    response_model=AIPreviewResponse,
+    summary="Preview evidence and the exact provider prompt without transmission",
+)
+def preview_ai_request(
+    repo_id: int,
+    payload: AIRequest,
+    request: Request,
+    connection: sqlite3.Connection = Depends(get_db),
+) -> dict[str, object]:
+    return preview_request(
+        connection,
+        repo_id,
+        request.app.state.settings,
+        question=payload.question,
+        history=_history_dicts(payload.history),
+        language=payload.language,
+        directory=payload.directory,
+    )
+
+
+@router.post(
+    "/{repo_id}/ai/ask",
+    response_model=AIAskResponse,
+    summary="Ask a grounded question about the selected repository",
+)
+def ask_ai_question(
+    repo_id: int,
+    payload: AIAskRequest,
+    request: Request,
+    connection: sqlite3.Connection = Depends(get_db),
+) -> dict[str, object]:
+    return ask_question(
+        connection,
+        repo_id,
+        request.app.state.settings,
+        question=payload.question,
+        history=_history_dicts(payload.history),
+        language=payload.language,
+        directory=payload.directory,
+        preview_hash=payload.preview_hash,
+    )
