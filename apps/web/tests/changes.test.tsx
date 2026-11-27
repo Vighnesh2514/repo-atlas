@@ -189,12 +189,230 @@ const COMMITS = {
   warnings: [],
 };
 
+const IMPACT_NODE = {
+  id: 2,
+  name: "a.py",
+  path: "a.py",
+  dir_path: "",
+  extension: ".py",
+  language: "python",
+  symbol_count: 1,
+  import_count: 1,
+  parse_status: "ok",
+  size_bytes: 60,
+  external_imports: 0,
+  unresolved_imports: 0,
+  ambiguous_imports: 0,
+  in_degree: 0,
+  out_degree: 1,
+  is_isolated: false,
+  depth: 1,
+  direct: true,
+  is_test: false,
+  score: 89,
+  score_factors: ["Direct dependent (+70)"],
+  dependency_chain: ["core.py", "a.py"],
+  dependency_target: "core.py",
+  dependency_imports: [
+    {
+      module: "core",
+      imported_name: "calculate",
+      alias: null,
+      import_type: "named",
+      kind: "imports",
+      is_type_only: false,
+      line: 1,
+      status: "resolved",
+      confidence: "verified",
+      resolution: "python_module",
+      reason: "Resolved to core.py.",
+    },
+  ],
+  imported_names: ["calculate"],
+  symbol_match: true,
+  symbol_match_ambiguous: false,
+  symbol_match_reason: "Import declaration matches a changed symbol name.",
+  relationship: "direct_symbol_name_import",
+  test_reasons: [],
+  in_cycle: false,
+  impacted_by: ["core.py"],
+  confidence: "verified",
+  changed_file: false,
+  evidence: "static_import",
+};
+
+const IMPACT_TEST_NODE = {
+  ...IMPACT_NODE,
+  id: 3,
+  name: "test_core.py",
+  path: "tests/test_core.py",
+  is_test: true,
+  score: 99,
+  dependency_chain: ["core.py", "tests/test_core.py"],
+  test_reasons: ["Path or filename matches a test discovery heuristic"],
+};
+
+const CHANGE_IMPACT = {
+  repo_id: 1,
+  generation: 1,
+  git: {
+    branch: "main",
+    head: STATUS.head,
+    head_short: "285d06f",
+    detached: false,
+    empty_repo: false,
+    base_revision: "HEAD",
+  },
+  freshness: {
+    state: "partially_current",
+    checked_files: 4,
+    total_indexed_files: 4,
+    stale_count: 1,
+    stale_files: [
+      {
+        path: "core.py",
+        reason: "The file content differs from the last successful index.",
+        components: ["ast", "symbols"],
+      },
+    ],
+    truncated: false,
+    scan_in_progress: false,
+    reindex_recommended: true,
+    generation: 1,
+    last_indexed_at: "2026-11-27T10:00:00.000Z",
+    content_verified: false,
+    verified_files: 2,
+    hash_checked_files: 2,
+    hash_budget_bytes: 16777216,
+    message: "1 indexed file(s) differ from the working tree.",
+  },
+  changed_files: [
+    {
+      path: "core.py",
+      old_path: null,
+      change_type: "modified",
+      staged: false,
+      unstaged: true,
+      untracked: false,
+      binary: false,
+      additions: 3,
+      deletions: 2,
+      index_state: "indexed",
+      indexed: true,
+      warnings: [],
+      symbol_analysis: {
+        status: "complete",
+        reason: null,
+        base_available: true,
+        current_available: true,
+        language: "python",
+        added: [],
+        modified: [
+          {
+            name: "calculate",
+            qualname: "calculate",
+            kind: "function",
+            start_line: 1,
+            end_line: 2,
+            signature: "def calculate(value):",
+            is_exported: false,
+            change: "modified",
+            ambiguous: false,
+            old_name: null,
+            old_qualname: null,
+            old_start_line: 1,
+            old_end_line: 2,
+            old_signature: "def calculate(value):",
+          },
+        ],
+        deleted: [],
+        renamed: [],
+        counts: { added: 0, modified: 1, deleted: 0, renamed: 0, total: 1 },
+        truncated: false,
+      },
+    },
+  ],
+  direct_dependents: [IMPACT_NODE, IMPACT_TEST_NODE],
+  indirect_dependents: [],
+  dependency_chains: [
+    {
+      seed_path: "core.py",
+      dependent_path: "a.py",
+      chain: ["core.py", "a.py"],
+      depth: 1,
+      confidence: "verified",
+      relationship: "direct_symbol_name_import",
+    },
+  ],
+  suggested_tests: [
+    {
+      path: "tests/test_core.py",
+      evidence: "discovered",
+      reasons: ["Path or filename matches a test discovery heuristic"],
+      confidence: "verified",
+      direct: true,
+      depth: 1,
+      dependency_chain: ["core.py", "tests/test_core.py"],
+      impacted_by: ["core.py"],
+    },
+  ],
+  cycle_groups: [],
+  summary: {
+    changed_file_count: 1,
+    changed_symbol_count: 1,
+    added_symbol_count: 0,
+    modified_symbol_count: 1,
+    deleted_symbol_count: 0,
+    renamed_symbol_count: 0,
+    direct_count: 2,
+    indirect_count: 0,
+    affected_count: 2,
+    test_count: 1,
+    discovered_test_count: 1,
+    heuristic_test_count: 0,
+    max_depth_reached: 1,
+    cycle_detected: false,
+    partial: true,
+    truncated: false,
+    impact_verified: false,
+    freshness_state: "partially_current",
+    ranking_note: "Structural signals only.",
+  },
+  limitations: [
+    "A static import is not a runtime call.",
+    "No test was executed and no result is claimed.",
+  ],
+  meta: {
+    max_changed_files: 200,
+    returned_changed_files: 1,
+    max_symbols_per_file: 100,
+    returned_symbols: 1,
+    max_depth: 5,
+    max_nodes: 300,
+    max_edges: 800,
+    returned_nodes: 2,
+    max_chains: 100,
+    returned_chains: 1,
+    max_tests: 100,
+    returned_tests: 1,
+    changed_truncated: false,
+    symbols_truncated: false,
+    seeds_truncated: false,
+    impact_truncated: false,
+    tests_truncated: false,
+    truncated: false,
+    warnings: [],
+    suggestion: null,
+  },
+};
+
 function routes(options: {
   status?: Record<string, unknown>;
   changes?: Record<string, unknown>[];
   diff?: Record<string, unknown>;
   diffError?: boolean;
   statusPending?: boolean;
+  changeImpact?: Record<string, unknown>;
 } = {}) {
   const status = options.status ?? STATUS;
   const changes = options.changes ?? CHANGES;
@@ -208,6 +426,9 @@ function routes(options: {
         return options.statusPending
           ? new Promise<Response>(() => {})
           : jsonResponse(status);
+      }
+      if (parsed.pathname === "/api/v1/repos/1/change-impact") {
+        return jsonResponse(options.changeImpact ?? CHANGE_IMPACT);
       }
       if (parsed.pathname === "/api/v1/repos/1/git/changes") {
         const scope = parsed.searchParams.get("scope");
@@ -376,5 +597,64 @@ describe("ChangesView", () => {
     render(<ChangesView />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/timed out/i);
+  });
+
+  it("analyzes changed symbols, dependents, tests and freshness", async () => {
+    const fetchMock = installFetch(routes());
+    render(<ChangesView />);
+    await screen.findAllByText("app.py");
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Analyze changes" })[0],
+    );
+
+    expect(await screen.findByText("index partially current")).toBeInTheDocument();
+    expect(screen.getByText(/1 stale file/)).toBeInTheDocument();
+    expect(screen.getByText("provisional")).toBeInTheDocument();
+    expect((await screen.findAllByText("core.py")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("calculate").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("a.py").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("tests/test_core.py").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("discovered").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Refresh analysis" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Re-index" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Open Architecture map/ }),
+    ).toHaveAttribute("href", "/architecture?repo=1");
+    expect(
+      screen.getByText(/A static import is not a runtime call/),
+    ).toBeInTheDocument();
+
+    const impactCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes("/change-impact"),
+    );
+    expect(String(impactCall?.[0])).toContain("max_changed_files=200");
+  });
+
+  it("labels stale analysis as provisional", async () => {
+    const stale = {
+      ...CHANGE_IMPACT,
+      freshness: {
+        ...CHANGE_IMPACT.freshness,
+        state: "stale",
+        message: "The repository is being re-indexed.",
+      },
+      summary: {
+        ...CHANGE_IMPACT.summary,
+        freshness_state: "stale",
+        impact_verified: false,
+      },
+    };
+    installFetch(routes({ changeImpact: stale }));
+    render(<ChangesView />);
+    await screen.findAllByText("app.py");
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Analyze changes" })[0],
+    );
+
+    expect(await screen.findByText("index stale")).toBeInTheDocument();
+    expect(screen.getByText("The repository is being re-indexed.")).toBeInTheDocument();
+    expect(screen.getByText("provisional")).toBeInTheDocument();
   });
 });

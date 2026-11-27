@@ -173,7 +173,7 @@ function parseImpactSymbol(value: unknown): ImpactSymbol {
   };
 }
 
-function parseImpactNode(value: unknown): ImpactNode {
+export function parseImpactNode(value: unknown): ImpactNode {
   const record = asRecord(value, "impact node");
   const relationship = asString(record.relationship, "impact relationship");
   if (

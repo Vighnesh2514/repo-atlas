@@ -39,7 +39,7 @@ talks to one origin, cookies/CSRF stay simple, and no CORS configuration is need
 | `app/` | App Router routes: `/` (dashboard), `/repositories`, `/changes`, `/explorer`, `/architecture`, `/impact`, `/assistant`, `/settings` |
 | `components/tree/` | Virtualized, lazily loaded file tree |
 | `components/code/` | Read-only code viewer with line anchors and highlighting |
-| `components/changes/` | Git status header, changed-file list, unified diff viewer and recent commits |
+| `components/changes/` | Git status header, changed-file list, unified diff viewer, recent commits and change impact report |
 | `components/architecture/` | React Flow canvas, file nodes, graph details, statistics panel |
 | `components/impact/` | Impact controls, bounded React Flow subgraph, dependent/test lists and score details |
 | `components/assistant/` | Conversation surface, answer/claim/citation renderer, preview/consent dialog |
@@ -74,7 +74,9 @@ apps/api/app/
 │   ├── tsconfig.py
 │   ├── graph.py
 │   ├── graph_cache.py
-│   └── impact.py
+│   ├── impact.py
+│   ├── change_impact.py     # Phase 8.2 change set + symbols + impact aggregation
+│   └── freshness.py         # index-vs-working-tree freshness detection
 ├── git/                 # read-only Git runner, status, changes, diff and history
 │   ├── runner.py
 │   ├── errors.py
@@ -82,6 +84,7 @@ apps/api/app/
 │   ├── changes.py
 │   ├── diff.py
 │   ├── history.py
+│   ├── source.py            # bounded HEAD/worktree reads for symbol comparison
 │   └── models.py
 └── ai/                  # config, consent, intent, prompting, answers, service, providers
 ```
@@ -280,6 +283,7 @@ GET    /api/v1/repos/{id}/git/status read-only branch/HEAD/status               
 GET    /api/v1/repos/{id}/git/changes bounded staged/unstaged/untracked changes              (Phase 8.1)
 GET    /api/v1/repos/{id}/git/diff   bounded one-file unified diff                           (Phase 8.1)
 GET    /api/v1/repos/{id}/git/commits bounded local commit history                           (Phase 8.1)
+GET    /api/v1/repos/{id}/change-impact changed symbols, impact, chains, tests, freshness     (Phase 8.2)
 GET    /api/v1/repos/{id}/ai/status  provider configuration + consent status            (Phase 6)
 POST   /api/v1/repos/{id}/ai/consent grant / DELETE to revoke per-repository consent    (Phase 6)
 POST   /api/v1/repos/{id}/ai/preview local evidence + exact prompt preview, no egress   (Phase 6)
@@ -297,6 +301,18 @@ Phase 8.1 Git inspection is on-demand and read-only. It uses the Git CLI through
 argument-list runner, an exact-root worktree check, NUL-delimited porcelain v2 status, bounded numstat
 and unified diffs, and bounded `git log` history. It does not store Git history or diff content in
 SQLite. Nested-root worktrees are detected but reported unsupported in this phase.
+
+Phase 8.2 change impact combines the Git change set with the indexed AST/graph. It reads `HEAD` and
+working-tree source through bounded, repository-contained paths, parses both sides with Tree-sitter,
+compares symbols by qualified name/kind and conservative body fingerprints, and runs the Phase 7
+reverse BFS for each indexed changed-file seed. It merges dependents by file ID, keeps shortest chains,
+labellers verified versus estimated imports, and distinguishes reverse-import test discoveries from
+path/name heuristics. A freshness detector compares the last successful index snapshot with current
+file stats and stored SHA-256 hashes. Every changed indexed file is hashed even when size and mtime are
+unchanged; full hashing is bounded (16 MiB / 5,000 files), and a repository that exceeds the budget is
+reported `partially_current` with `content_verified=false` rather than claimed current. Freshness is
+re-run after analysis so a working-tree edit that does not change the generation cannot be presented
+as verified current impact. No test is executed and no source content is returned.
 
 Errors are uniform:
 

@@ -225,6 +225,40 @@ dropped, secret patterns are redacted again, and only the packed window (not who
   80 lines per item by default. Truncation and budget exclusions are reported.
 - No provider SDK, network client or credential is used by the context path.
 
+### 3.8 Change impact analysis (Phase 8.2)
+
+- The endpoint is repository-scoped and first performs the Phase 8.1 exact-root Git and metadata
+  validation. Non-Git, nested-root, unsafe-metadata and unavailable-Git repositories return the same
+  normalized errors as the Git endpoints.
+- Changed files come only from the Phase 8.1 status parser. Symbol comparison reads `HEAD` through
+  normalized repository-relative paths and the working tree through `resolve_within_root`; bytes are
+  parsed in memory and are never returned.
+- HEAD reads are bounded, use the hardened Git runner with metadata revalidation, and reject traversal,
+  absolute/drive paths and NUL bytes. Binary, sensitive, oversized and unsupported files return an
+  explicit symbol-analysis reason instead of guessed symbols.
+- Sensitive-filename protection checks both the current and old rename path, so renaming a secret file
+  to a harmless name does not cause its content to be parsed. Full bounded source content is also
+  checked with the existing credential-pattern scanner before parsing; credential-shaped source is
+  reported unavailable rather than processed for symbols.
+- Dependency impact reuses the Phase 7 index graph and reverse BFS. It never executes tests, never
+  runs arbitrary shell commands and never presents an import as a runtime call.
+- Test suggestions are split into reverse-import discoveries and path/name heuristics. No test is
+  executed and no pass/fail result is claimed.
+- Processing is bounded: 200 changed files, 100 symbols per file, 20 impact seeds, depth 10, 300
+  nodes, 800 edges, 100 chains, 100 tests, 20,000 freshness stat checks and 500 content hashes.
+  Partial and truncated results are explicit.
+- Freshness compares the last successful index with the working tree using size/mtime, stored SHA-256
+  hashes, deleted paths, changed-but-unindexed supported files and generation re-checks. Every changed
+  indexed file is hashed even when size and mtime are unchanged. Full content verification is bounded
+  to 16 MiB / 5,000 files; when the budget is exceeded the state is `partially_current` with
+  `content_verified=false`, never `current`. States are `current`, `partially_current`, `stale` and
+  `unavailable`; stale/partial results are never labelled verified current impact. Freshness is
+  re-run after analysis so a working-tree edit that does not change the index generation cannot leave
+  `impact_verified=true`.
+- Responses contain repository-relative paths only. They never include source content, Git stderr,
+  absolute repository paths or credentials.
+- No new network egress, dependency, migration or test execution was added.
+
 ---
 
 ## 4. Network egress

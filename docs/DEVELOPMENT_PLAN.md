@@ -1,5 +1,6 @@
 # RepoAtlas — Development Plan
 
+**Phase 8.2 status: complete.** See [PHASE-8.2-IMPLEMENTATION.md](PHASE-8.2-IMPLEMENTATION.md).
 **Phase 8.1 status: complete.** See [PHASE-8.1-IMPLEMENTATION.md](PHASE-8.1-IMPLEMENTATION.md).
 **Phase 7 status: complete.** See [PHASE-7-IMPLEMENTATION.md](PHASE-7-IMPLEMENTATION.md).
 **Phase 6 status: complete.** See [PHASE-6-IMPLEMENTATION.md](PHASE-6-IMPLEMENTATION.md).
@@ -485,8 +486,35 @@ Delivered:
 
 No migration and no new dependency. Nested-root worktrees are detected but explicitly unsupported.
 
+#### Phase 8.2 — Change Impact Analysis (complete)
+
+**Status: complete (27 November 2026).**
+
+Delivered:
+1. `GET /repos/{id}/change-impact` with bounded depth, node, edge and changed-file limits.
+2. Changed-file input from the Phase 8.1 status parser, including staged/unstaged/untracked,
+   added/modified/deleted/renamed state and preserved rename `old_path`.
+3. Tree-sitter symbol comparison between the working tree and `HEAD`, with added/modified/deleted and
+   conservative renamed symbols, duplicate-name ambiguity and explicit unavailable/partial reasons.
+4. Direct/transitive reverse-import impact from Phase 7 for indexed changed-file seeds, shortest
+   dependency chains, cycle groups, verified-versus-estimated confidence and changed-symbol matches.
+5. Test suggestions split into reverse-import `discovered` results and path/name `heuristic` results;
+   no test is executed and no pass/fail result is claimed.
+6. Index freshness detection with `current`, `partially_current`, `stale` and `unavailable`, stale
+   file/components, scan state, generation re-check and re-index recommendation. Changed indexed files
+   are always content-hashed even when size/mtime are unchanged; full hashing is bounded and an
+   unverified budget produces `partially_current` with `content_verified=false`. Freshness is re-run
+   after analysis to detect working-tree edits that do not change the generation.
+7. `/changes` change-impact panel with freshness banner, changed symbols, direct/transitive impact,
+   chains, tests, cycles, links and partial/stale states.
+8. Backend regression tests for modified/added/deleted/renamed and untracked files, empty repos,
+   stale/unavailable indexes, cycles, duplicates, truncation, isolation, unusual paths and sensitive
+   renames; frontend panel and timeout tests.
+
+No migration and no new dependency. Stale or partial analysis is never labelled verified current
+impact.
+
 Planned follow-ups:
-- Phase 8.2: change impact analysis.
 - Phase 8.3: grounded AI code review.
 - Phase 8.4: review reports and export.
 
