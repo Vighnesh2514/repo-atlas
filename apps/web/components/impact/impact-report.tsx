@@ -188,6 +188,7 @@ export function ImpactDependentList({
   onAnalyze,
   totalKnown,
   partial,
+  testId,
 }: {
   title: string;
   description: string;
@@ -197,6 +198,7 @@ export function ImpactDependentList({
   onAnalyze: (path: string) => void;
   totalKnown?: number;
   partial?: boolean;
+  testId?: string;
 }) {
   const countLabel =
     totalKnown !== undefined && totalKnown > items.length
@@ -216,7 +218,7 @@ export function ImpactDependentList({
       {items.length === 0 ? (
         <p className="px-4 py-5 text-[11px] text-ink-faint">{emptyMessage}</p>
       ) : (
-        <ul className="space-y-2 p-3">
+        <ul data-testid={testId} className="space-y-2 p-3">
           {items.map((item) => (
             <DependentItem
               key={`${item.id}-${item.path}`}

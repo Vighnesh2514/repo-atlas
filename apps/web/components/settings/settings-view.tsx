@@ -243,7 +243,9 @@ export function SettingsView() {
           <>
             <dl className="mt-3 grid gap-x-6 gap-y-1 text-[11px] sm:grid-cols-2">
               <Detail label="Repository">
-                <span className="font-mono">{repository.name}</span>
+                <span data-testid="settings-repository-name" className="font-mono">
+                  {repository.name}
+                </span>
               </Detail>
               <Detail label="Generation">
                 <span className="font-mono">{repository.index_generation}</span>

@@ -56,3 +56,10 @@ desktop.ini
 # ---- Build output ----
 dist/
 build/
+
+# ---- Browser E2E ----
+apps/web/.next-e2e/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/

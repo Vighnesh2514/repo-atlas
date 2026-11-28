@@ -23,7 +23,9 @@ export function GitStatusHeader({
           {status?.branch ?? (status?.detached ? "detached HEAD" : "Git")}
         </span>
         {status?.head_short ? (
-          <span className="font-mono text-[10px] text-ink-faint">{status.head_short}</span>
+          <span data-testid="git-head-short" className="font-mono text-[10px] text-ink-faint">
+            {status.head_short}
+          </span>
         ) : null}
         {status?.detached ? <Badge tone="warn">detached</Badge> : null}
         {status?.empty_repo ? <Badge tone="neutral">no commits</Badge> : null}

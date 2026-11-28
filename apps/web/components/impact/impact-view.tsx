@@ -643,6 +643,7 @@ export function ImpactView() {
               onAnalyze={analyzeAnother}
               totalKnown={report.summary.direct_available}
               partial={report.summary.partial}
+              testId="impact-direct-dependents"
             />
             <ImpactDependentList
               title="Indirect dependents"

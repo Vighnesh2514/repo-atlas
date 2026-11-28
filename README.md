@@ -254,7 +254,52 @@ npm test
 npm run lint
 npm run typecheck
 npm run build
+
+# Browser E2E (first run: install Chromium only)
+npm run test:e2e:install
+npm run test:e2e
 ```
+
+### Browser end-to-end tests (Playwright)
+
+The browser suite exercises the real stack: Chromium → Next.js → Next.js `/api` rewrite →
+FastAPI → isolated SQLite → repository scanner → read-only Git inspection. No API responses are
+mocked.
+
+Prerequisites: Node 22, the project `.venv` with `pip install -r apps\api\requirements-dev.txt`,
+Git on `PATH`, and Chromium (`npm run test:e2e:install`). No external AI provider or key is needed.
+
+`npm run test:e2e` runs `scripts/e2e.mjs`, which:
+
+1. creates a temporary E2E root and an isolated `REPO_ATLAS_DATA_DIR`;
+2. picks two free loopback ports (never 3000 or 8000);
+3. builds Next.js into `apps/web/.next-e2e` with the E2E API origin and verifies the generated
+   `/api/:path*` rewrite manifest points at that exact port;
+4. starts one Uvicorn process (no reload) and one production `next start` process on `127.0.0.1`;
+5. runs Playwright with one Chromium worker, then stops both process trees and removes the
+   temporary data.
+
+The normal `apps/web/.next` build directory is never used by E2E, so `npm run dev` can keep
+running. `npm run test:e2e:ui` opens Playwright UI mode with the same isolated servers.
+
+Set `E2E_KEEP_DATA=1` to retain the temporary root for debugging (the orchestrator prints its
+path; API/web logs are in `api.log`/`web.log`). Pin ports with `E2E_API_PORT` / `E2E_WEB_PORT`.
+Use `npm run typecheck:e2e` for the E2E TypeScript project. `npm test` remains unit-only.
+`npm run test:e2e:signal` runs the startup-cancellation regression for API and web startup.
+
+AI is deliberately forced to `REPO_ATLAS_AI_PROVIDER=mock` with an empty base URL and API key.
+The mock provider runs in-process, never opens a socket, and has no external-provider fallback.
+Its default reply is malformed structured output, so the browser suite verifies the
+consent/preview flow and the safe `insufficient_evidence` result. It does **not** validate findings
+or exported reports; those are covered by backend tests.
+
+Safety and isolation: the data directory is validated to be inside the temporary E2E root, the
+real `data/` directory is never used, and servers are never reused. Git fixture commands strip
+inherited `GIT_*` variables before running. A browser HTTP request guard fails the suite on any
+non-loopback browser request; it is **not** a backend network sandbox and does not observe
+server-side egress. Git fixture content, identity and dates are deterministic, but repository
+names and temporary paths differ per run. The serial workflow tests intentionally share one
+repository and state in order; independent specs create and clean up their own repositories.
 
 ## Repository layout
 
@@ -279,7 +324,12 @@ repo-atlas/
 │     └─ tests/
 ├─ data/                   # Local SQLite database + caches (git-ignored)
 ├─ docs/                   # PRD, architecture, database, plan, security, phase records
-└─ scripts/                # dev.ps1
+├─ e2e/                    # Playwright fixtures, support and specs
+│  ├─ fixtures/            # env guards, test base, deterministic Git repo
+│  ├─ specs/               # workflow, reliability, security and settings suites
+│  └─ support/             # API helpers and shared selectors
+├─ scripts/                # dev.ps1, e2e.mjs
+└─ playwright.config.ts    # Chromium, one worker, trace/screenshot on failure
 ```
 
 ## Documentation
