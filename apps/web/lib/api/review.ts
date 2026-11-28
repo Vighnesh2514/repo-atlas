@@ -258,6 +258,7 @@ export interface ReviewResult {
   usage: AIUsage | null;
   preview_hash: string;
   max_output_tokens: number;
+  report_id: string | null;
 }
 
 function asRecord(value: unknown, what: string): Record<string, unknown> {
@@ -687,5 +688,70 @@ export async function executeReview(
       : null,
     preview_hash: asString(payload.preview_hash, "preview hash"),
     max_output_tokens: asNumber(payload.max_output_tokens, "max output tokens"),
+    report_id: asNullableString(payload.report_id, "report id"),
+  };
+}
+
+export type ReviewReportFormat = "markdown" | "json";
+
+export interface ReviewReportContent {
+  content: string;
+  filename: string;
+  format: ReviewReportFormat;
+  mediaType: string;
+}
+
+function filenameFromDisposition(value: string | null): string | null {
+  if (!value) return null;
+  const match = /filename="?([^";]+)"?/i.exec(value);
+  return match ? match[1] : null;
+}
+
+export async function fetchReviewReport(
+  repoId: number,
+  reportId: string,
+  format: ReviewReportFormat,
+): Promise<ReviewReportContent> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REVIEW_REQUEST_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(
+      `/api/v1/repos/${repoId}/review/reports/${encodeURIComponent(reportId)}?format=${format}`,
+      {
+        headers: { Accept: format === "json" ? "application/json" : "text/markdown" },
+        cache: "no-store",
+        signal: controller.signal,
+      },
+    );
+  } catch {
+    if (controller.signal.aborted) {
+      throw new ApiError("The review report request timed out.");
+    }
+    throw new ApiError("The review report could not be downloaded. Is the API running?");
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!response.ok) {
+    let message = `Report export failed with status ${response.status}.`;
+    let code: string | undefined;
+    try {
+      const payload = (await response.json()) as { error?: { message?: string; code?: string } };
+      message = payload.error?.message ?? message;
+      code = payload.error?.code;
+    } catch {
+      // Keep the status-based fallback.
+    }
+    throw new ApiError(message, { status: response.status, code });
+  }
+  const content = await response.text();
+  const filename =
+    filenameFromDisposition(response.headers.get("content-disposition")) ??
+    `repoatlas-review-${reportId}.${format === "json" ? "json" : "md"}`;
+  return {
+    content,
+    filename,
+    format,
+    mediaType: response.headers.get("content-type") ?? "",
   };
 }

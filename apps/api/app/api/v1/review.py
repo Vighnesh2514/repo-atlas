@@ -5,10 +5,12 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.ai.review import execute_review, preview_review, review_status
+from app.ai.review_report import export_report
+from app.ai.review_report_store import get_report
 from app.api.v1.change_impact import FreshnessResponse
 from app.db.session import get_db
 
@@ -299,6 +301,7 @@ class ReviewExecutionResponse(BaseModel):
     usage: ReviewUsageResponse | None
     preview_hash: str
     max_output_tokens: int
+    report_id: str | None
 
 
 @router.get(
@@ -350,4 +353,32 @@ def execute_review_request(
         request.app.state.settings,
         scope=payload.scope,
         preview_hash=payload.preview_hash,
+    )
+
+
+@router.get(
+    "/{repo_id}/review/reports/{report_id}",
+    summary="Download a validated Markdown or JSON review report",
+    response_class=Response,
+)
+def export_review_report(
+    repo_id: int,
+    report_id: str = Path(
+        min_length=36,
+        max_length=36,
+        pattern=r"^rep_[a-f0-9]{32}$",
+    ),
+    format: Literal["markdown", "json"] = Query(default="markdown"),
+    connection: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    record = get_report(repo_id, report_id)
+    content, media_type, filename = export_report(connection, record, format)
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

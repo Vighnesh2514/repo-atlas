@@ -5,9 +5,9 @@
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
 structure, symbols, imports and resolved dependencies — all on this machine.
 
-> **Status: Phase 8.3 — Grounded AI code review complete.** RepoAtlas now reviews the current Git change
-> set with preview-first consent, repository evidence, dependency context and backend-validated
-> citations. Report export remains a later Phase 8 objective.
+> **Status: Phase 8.4 — Review reports complete.** Completed grounded AI reviews can now be exported
+> as validated, portable Markdown or versioned JSON without re-running the provider or persisting
+> report data.
 
 ---
 
@@ -19,6 +19,7 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Git Changes | ✅ Read-only status, staged/unstaged/untracked diffs and bounded history |
 | Change Impact | ✅ Changed symbols, direct/transitive dependents, chains, test suggestions and freshness |
 | AI Code Review | ✅ Preview-first, consented reviews with evidence-validated structured findings |
+| Review Reports | ✅ Validated Markdown and versioned JSON export from completed reviews |
 | Source viewer | ✅ Syntax highlighting, line numbers, read-only, parse status |
 | Code Intelligence | ✅ AST symbols, parameters, imports, exports, resolution status |
 | Symbol navigation | ✅ Outline, nested methods, repo-wide symbol search, jump-to-line highlight |
@@ -155,6 +156,12 @@ unsupported confirmed claims, and never trusts model-supplied paths. Findings ar
 and distinguished as confirmed, potential or recommendation. No tests are executed and no review data
 is persisted.
 
+Completed reviews can be exported as validated Markdown or versioned JSON. Export revalidates the
+cached review's evidence IDs, repository ownership, paths and line ranges, then renders findings,
+changed files/symbols, dependency impact, tests, freshness, warnings and limitations without source
+snippets or absolute paths. Reports are generated only for validated reviews, are held in a bounded
+in-memory cache, and are never uploaded or persisted by RepoAtlas.
+
 ### AI assistant configuration
 
 AI is disabled by default. Set the provider variables in `apps/api/.env` and restart the API:
@@ -230,6 +237,7 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/review/status` | AI review capabilities, consent and configuration status |
 | POST | `/repos/{id}/review/preview` | Exact review payload/evidence preview; no provider call |
 | POST | `/repos/{id}/review` | Explicitly previewed, consented review execution |
+| GET | `/repos/{id}/review/reports/{report_id}?format=` | Validated Markdown or JSON report download |
 | GET | `/fs/roots`, `/fs/directories` | Folder-picker listing (directory names only) |
 
 `POST/GET /repos/{id}/scan` remain as hidden aliases for the Phase 2 frontend contract.
@@ -294,6 +302,7 @@ repo-atlas/
 - [docs/PHASE-8.1-IMPLEMENTATION.md](docs/PHASE-8.1-IMPLEMENTATION.md) — Phase 8.1 Git intelligence build record
 - [docs/PHASE-8.2-IMPLEMENTATION.md](docs/PHASE-8.2-IMPLEMENTATION.md) — Phase 8.2 change impact build record
 - [docs/PHASE-8.3-IMPLEMENTATION.md](docs/PHASE-8.3-IMPLEMENTATION.md) — Phase 8.3 grounded AI review build record
+- [docs/PHASE-8.4-IMPLEMENTATION.md](docs/PHASE-8.4-IMPLEMENTATION.md) — Phase 8.4 review report build record
 
 ## License
 

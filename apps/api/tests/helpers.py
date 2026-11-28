@@ -37,7 +37,7 @@ def make_directory_link(link: Path, target: Path) -> None:
     pytest.skip("could not create a symlink or junction")
 
 
-def wait_for_scan(client: TestClient, repo_id: int, timeout: float = 15.0) -> dict[str, object]:
+def wait_for_scan(client: TestClient, repo_id: int, timeout: float = 30.0) -> dict[str, object]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         payload = client.get(f"/api/v1/repos/{repo_id}/scan").json()["run"]

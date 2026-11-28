@@ -14,11 +14,13 @@ import { ApiError } from "@/lib/api/client";
 import type { GitStatus } from "@/lib/api/git";
 import {
   executeReview,
+  fetchReviewReport,
   getReviewStatus,
   previewReview,
   type FindingSeverity,
   type ReviewFinding,
   type ReviewPreview,
+  type ReviewReportFormat,
   type ReviewResult,
   type ReviewScope,
   type ReviewStatusResponse,
@@ -414,6 +416,8 @@ export function ReviewPanel({
   const [reviewing, setReviewing] = useState(false);
   const [result, setResult] = useState<ReviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<ReviewReportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const request = useRef(0);
 
   useEffect(() => {
@@ -492,6 +496,33 @@ export function ReviewPanel({
       findings: groups.get(severity) ?? [],
     })).filter((group) => group.findings.length > 0);
   }, [result]);
+
+  const exportReport = useCallback(
+    async (format: ReviewReportFormat) => {
+      if (!repoId || !result?.report_id || exporting) return;
+      setExporting(format);
+      setExportError(null);
+      try {
+        const report = await fetchReviewReport(repoId, result.report_id, format);
+        const blob = new Blob([report.content], { type: report.mediaType || "text/plain" });
+        if (typeof URL.createObjectURL !== "function") {
+          throw new Error("This browser cannot create a report download.");
+        }
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = report.filename;
+        anchor.rel = "noreferrer";
+        anchor.click();
+        URL.revokeObjectURL(url);
+      } catch (caught) {
+        setExportError(friendlyError(caught));
+      } finally {
+        setExporting(null);
+      }
+    },
+    [exporting, repoId, result],
+  );
 
   if (repoId === null || !status?.available) {
     return null;
@@ -685,6 +716,40 @@ export function ReviewPanel({
               <Icon name="refresh" className="size-3.5" />
               Review again
             </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas/40 px-3 py-2">
+            <span className="text-[10px] font-medium text-ink-muted">Export validated report</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void exportReport("markdown")}
+              disabled={!result.report_id || exporting !== null}
+            >
+              <Icon name="file" className="size-3.5" />
+              {exporting === "markdown" ? "Preparing…" : "Export Markdown"}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void exportReport("json")}
+              disabled={!result.report_id || exporting !== null}
+            >
+              <Icon name="code" className="size-3.5" />
+              {exporting === "json" ? "Preparing…" : "Export JSON"}
+            </Button>
+            {!result.report_id ? (
+              <span className="text-[9px] text-ink-faint">
+                Export is available only for validated reviews.
+              </span>
+            ) : (
+              <span className="font-mono text-[9px] text-ink-faint">{result.report_id}</span>
+            )}
+            {exportError ? (
+              <span role="alert" className="text-[10px] text-danger">
+                {exportError}
+              </span>
+            ) : null}
           </div>
         </div>
       )}

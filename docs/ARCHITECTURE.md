@@ -95,6 +95,8 @@ apps/api/app/
     ├── review_evidence.py # bounded, citation-ready review evidence
     ├── review_prompt.py   # exact review payload and hash
     ├── review_findings.py # structured output validation
+    ├── review_report.py   # validated Markdown/JSON report generation
+    ├── review_report_store.py # bounded in-memory report cache
     └── service.py
 ```
 
@@ -296,6 +298,7 @@ GET    /api/v1/repos/{id}/change-impact changed symbols, impact, chains, tests, 
 GET    /api/v1/repos/{id}/review/status review capabilities and consent                       (Phase 8.3)
 POST   /api/v1/repos/{id}/review/preview exact review payload preview, no provider call        (Phase 8.3)
 POST   /api/v1/repos/{id}/review         explicit previewed, consented review                  (Phase 8.3)
+GET    /api/v1/repos/{id}/review/reports/{report_id} validated Markdown/JSON report export     (Phase 8.4)
 GET    /api/v1/repos/{id}/ai/status  provider configuration + consent status            (Phase 6)
 POST   /api/v1/repos/{id}/ai/consent grant / DELETE to revoke per-repository consent    (Phase 6)
 POST   /api/v1/repos/{id}/ai/preview local evidence + exact prompt preview, no egress   (Phase 6)
@@ -334,6 +337,13 @@ consent, generation and evidence are revalidated before and after the provider c
 parsed as structured findings and every location/citation is resolved back to backend evidence IDs.
 Unknown or cross-repository evidence IDs are removed, unsupported confirmations are downgraded, and
 model-supplied paths or line numbers are ignored. Review data is not persisted.
+
+Phase 8.4 export operates on a completed validated review stored briefly in an in-memory cache keyed by
+repository and opaque report ID. Markdown and versioned JSON rendering revalidate every evidence ID,
+finding/citation location, changed-file/symbol path and dependent/test path against the registered
+repository before including it. Reports exclude source snippets, API keys and absolute paths, apply
+secret detection to generated text, enforce bounded sizes and sanitized filenames, and are returned as
+downloads by the same-origin API. No report is written to disk or uploaded.
 
 Errors are uniform:
 

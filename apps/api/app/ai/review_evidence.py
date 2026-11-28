@@ -62,7 +62,7 @@ class ReviewEvidence:
         }
 
 
-def _evidence_id(
+def review_evidence_id(
     *,
     relation: str,
     revision: str,
@@ -72,6 +72,23 @@ def _evidence_id(
 ) -> str:
     raw = f"{relation}|{revision}|{path}|{start_line}|{end_line}".encode("utf-8")
     return "rev:" + hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _evidence_id(
+    *,
+    relation: str,
+    revision: str,
+    path: str,
+    start_line: int,
+    end_line: int,
+) -> str:
+    return review_evidence_id(
+        relation=relation,
+        revision=revision,
+        path=path,
+        start_line=start_line,
+        end_line=end_line,
+    )
 
 
 def _scope_matches(file: dict[str, Any], scope: str) -> bool:

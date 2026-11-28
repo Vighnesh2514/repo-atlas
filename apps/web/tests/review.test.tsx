@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -275,6 +275,7 @@ const RESULT = {
   },
   preview_hash: PREVIEW.payload_hash,
   max_output_tokens: 800,
+  report_id: "rep_" + "a".repeat(32),
 };
 
 function routes(options: {
@@ -300,6 +301,19 @@ function routes(options: {
         if (parsed.pathname === "/api/v1/repos/1/review" && init?.method === "POST") {
           executeCalls += 1;
           return jsonResponse(options.result ?? RESULT);
+        }
+        if (
+          parsed.pathname.startsWith("/api/v1/repos/1/review/reports/") &&
+          !init?.method
+        ) {
+          return new Response("# RepoAtlas Review Report\n\n## Findings\n\n- Example", {
+            status: 200,
+            headers: {
+              "content-type": "text/markdown; charset=utf-8",
+              "content-disposition":
+                'attachment; filename="repoatlas-review-sample.md"',
+            },
+          });
         }
         if (parsed.pathname === "/api/v1/repos/1/ai/consent" && init?.method === "POST") {
           return jsonResponse({
@@ -328,6 +342,7 @@ function routes(options: {
 describe("ReviewPanel", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("previews exact evidence locally and renders validated findings", async () => {
@@ -356,6 +371,40 @@ describe("ReviewPanel", () => {
       "/explorer?repo=1&path=auth.py&line=1&endLine=2",
     );
     expect(mock.executeCalls()).toBe(1);
+  });
+
+  it("downloads a validated Markdown report with a safe filename", async () => {
+    const mock = routes();
+    installFetch(mock.handlers);
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        expect(this.download).toBe("repoatlas-review-sample.md");
+      });
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => "blob:report"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn(),
+    });
+
+    render(<ReviewPanel repoId={1} status={GIT_STATUS} />);
+    await screen.findByText(/Ready with mock\/mock-model/);
+    await userEvent.click(screen.getAllByRole("button", { name: "Review changes" })[0]);
+    await screen.findByText("Review before sending");
+    await userEvent.click(screen.getByRole("button", { name: "Send review" }));
+    await screen.findByText("Authentication comparison changed");
+
+    await userEvent.click(screen.getByRole("button", { name: "Export Markdown" }));
+
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    const reportCall = mock.handlers[0](
+      "/api/v1/repos/1/review/reports/rep_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?format=markdown",
+      undefined,
+    );
+    expect(reportCall).toBeInstanceOf(Response);
   });
 
   it("requires consent acknowledgement before sending", async () => {

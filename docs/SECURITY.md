@@ -285,6 +285,30 @@ dropped, secret patterns are redacted again, and only the packed window (not who
   execution is available to the model. API keys, base URLs and raw provider error bodies are never
   returned in previews, findings, logs or reports.
 
+### 3.10 Review report export (Phase 8.4)
+
+- Export is repository-scoped through the same review endpoint and a short-lived opaque report id.
+  Reports are held only in a bounded in-memory cache (one-hour TTL, 100 entries); no report is written
+  to SQLite, disk or an external service. Cached reports retain the normalized repository-root
+  identity, and deleting a repository clears its reports so SQLite id reuse cannot expose an old
+  report under a replacement repository.
+- Only validated `reviewed` and `no_findings` results are exportable. Malformed or insufficient results
+  have no report id.
+- Before rendering, export revalidates repository ownership and every evidence ID, finding, citation,
+  changed-file/symbol, dependent and test path. Paths must be repository-relative and contained by the
+  registered root; absolute paths, drive prefixes and traversal are rejected. Evidence IDs are
+  recomputed from relation, revision, path and line range.
+- Finding classifications and confidence are preserved; export never promotes potential findings to
+  confirmed. Tampered or inconsistent evidence/locations return `review_report_invalid`.
+- Markdown and JSON reports exclude source snippets, API keys, provider base URLs and absolute paths.
+  They include only repository-relative paths, revisions and line ranges.
+- Generated report text is scanned with the existing credential-pattern detector; credential-shaped
+  output is rejected. Reports are bounded in findings, changed files/symbols, chains, tests and total
+  characters.
+- Download filenames are sanitized to safe ASCII characters; responses use `Content-Disposition`,
+  `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+- No backend file writes, uploads, background transmission or report history are implemented.
+
 ---
 
 ## 4. Network egress

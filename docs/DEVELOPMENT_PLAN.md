@@ -1,5 +1,6 @@
 # RepoAtlas — Development Plan
 
+**Phase 8.4 status: complete.** See [PHASE-8.4-IMPLEMENTATION.md](PHASE-8.4-IMPLEMENTATION.md).
 **Phase 8.3 status: complete.** See [PHASE-8.3-IMPLEMENTATION.md](PHASE-8.3-IMPLEMENTATION.md).
 **Phase 8.2 status: complete.** See [PHASE-8.2-IMPLEMENTATION.md](PHASE-8.2-IMPLEMENTATION.md).
 **Phase 8.1 status: complete.** See [PHASE-8.1-IMPLEMENTATION.md](PHASE-8.1-IMPLEMENTATION.md).
@@ -541,8 +542,31 @@ Delivered:
 No migration and no new dependency. Review data is not persisted. No tests are executed and no code is
 modified.
 
-Planned follow-up:
-- Phase 8.4: review reports and export.
+#### Phase 8.4 — Review Reports (complete)
+
+**Status: complete (27 November 2026).**
+
+Delivered:
+1. `GET /repos/{id}/review/reports/{report_id}?format=markdown|json` download endpoint.
+2. Bounded in-memory report cache of validated `reviewed`/`no_findings` results; no SQLite or disk
+   persistence.
+3. Markdown report with metadata, summary, changed files/symbols, severity-grouped findings,
+   classifications, explanations, impact, remediation, citations, dependency impact, tests,
+   freshness, warnings and limitations.
+4. Versioned JSON schema `1.0` with deterministic structure and explicit unavailable fields.
+5. Export revalidation of repository ownership, evidence fingerprints, finding/citation locations,
+   changed-file/symbol paths and dependent/test paths; tampered evidence is rejected.
+6. Secret detection, absolute-path exclusion, report/finding/count bounds and sanitized filenames.
+7. `/changes` export controls with loading/error states, disabled export for non-exportable reviews and
+   meaningful download filenames.
+8. Backend tests for Markdown/JSON, empty/multi-severity findings, citations, partial/stale/truncated
+   states, missing/malformed data, secrets, absolute paths, filename sanitization, bounds, repository
+   isolation and tamper rejection; frontend download tests.
+
+No migration and no new dependency. Reports remain in memory for one hour / 100 entries and are never
+uploaded or persisted.
+
+Phase 8 is complete.
 
 ### Phase 9 — Hardening and release
 

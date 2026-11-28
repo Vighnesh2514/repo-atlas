@@ -17,6 +17,7 @@ from app.ai.review_evidence import (
     build_review_context,
 )
 from app.ai.review_findings import MAX_FINDINGS, build_review_findings
+from app.ai.review_report_store import register_report
 from app.ai.review_prompt import (
     REVIEW_CATEGORIES,
     REVIEW_CONFIDENCES,
@@ -46,6 +47,7 @@ class PreparedReview:
     config: AIConfig
     consent: dict[str, Any]
     generation: int
+    root_path: str
     impact: dict[str, Any]
     review_context: dict[str, Any]
     prompt: PreparedReviewPrompt
@@ -192,6 +194,7 @@ def _prepare(
         config=config,
         consent=consent,
         generation=int(impact["generation"]),
+        root_path=str(context.root),
         impact=impact,
         review_context=review_context,
         prompt=prompt,
@@ -430,7 +433,7 @@ def execute_review(
         repo_id=repo_id,
     )
     usage = response.usage
-    return {
+    result_payload = {
         **validated,
         "git": prepared.impact.get("git", {}),
         "freshness": prepared.review_context["freshness"],
@@ -465,3 +468,10 @@ def execute_review(
         "preview_hash": prepared.prompt.payload_hash,
         "max_output_tokens": prepared.config.max_output_tokens,
     }
+    result_payload["report_id"] = register_report(
+        repo_id,
+        result_payload,
+        prepared.review_context,
+        root_path=prepared.root_path,
+    )
+    return result_payload

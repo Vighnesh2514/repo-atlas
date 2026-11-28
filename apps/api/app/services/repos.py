@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from app.ai.consent import delete_consent
+from app.ai.review_report_store import clear_repository_reports
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.paths import (
@@ -142,6 +143,7 @@ def delete_repository(connection: sqlite3.Connection, repo_id: int) -> None:
     connection.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
     connection.commit()
     invalidate_repository(repo_id)
+    clear_repository_reports(repo_id)
 
 
 def latest_scan(connection: sqlite3.Connection, repo_id: int) -> dict[str, object] | None:

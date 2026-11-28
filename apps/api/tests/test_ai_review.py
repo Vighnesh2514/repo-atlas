@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 
 import app.ai.review as review_module
 from app.ai.providers.mock import MockProvider, MockReply
+from app.ai.review_report import report_filename
+from app.ai.review_report_store import get_report
 from app.core.config import Settings
 from app.main import create_app
 from tests.helpers import import_and_scan
@@ -580,3 +582,268 @@ def test_provider_configuration_change_invalidates_preview(
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "review_preview_stale"
 
+
+def _run_review(
+    client: TestClient,
+    repo_id: int,
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict,
+) -> dict:
+    modify_auth(root)
+    body = preview(client, repo_id)
+    install_mock(monkeypatch, json.dumps(payload))
+    return review(client, repo_id, body)
+
+
+def _multi_finding_payload(body: dict) -> dict:
+    evidence = body["evidence"]
+    changed = next(item["id"] for item in evidence if item["relation"] == "changed")
+    dependent = next(item["id"] for item in evidence if item["relation"] == "dependent")
+    test = next(item["id"] for item in evidence if item["relation"] == "test")
+    return {
+        "findings": [
+            finding_payload(changed, severity="high", status="confirmed"),
+            finding_payload(
+                dependent,
+                severity="medium",
+                status="potential",
+                category="error_handling",
+                title="Potential downstream error handling gap",
+            ),
+            finding_payload(
+                test,
+                severity="low",
+                status="recommendation",
+                category="test_coverage",
+                title="Add a regression test for the changed comparison",
+            ),
+        ]
+    }
+
+
+def test_markdown_and_json_reports_preserve_validated_findings(
+    review_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, root = review_client
+    modify_auth(root)
+    body = preview(client, repo["id"])
+    install_mock(monkeypatch, json.dumps(_multi_finding_payload(body)))
+    result = review(client, repo["id"], body)
+
+    report_id = result["report_id"]
+    assert report_id and report_id.startswith("rep_")
+    markdown = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{report_id}?format=markdown"
+    )
+    assert markdown.status_code == 200, markdown.text
+    assert "text/markdown" in markdown.headers["content-type"]
+    assert "attachment; filename=" in markdown.headers["content-disposition"]
+    text = markdown.text
+    assert "# RepoAtlas Review Report" in text
+    assert "### High" in text
+    assert "### Medium" in text
+    assert "### Low" in text
+    assert "confirmed" in text and "potential" in text and "recommendation" in text
+    assert "auth.py" in text
+    assert "rev:" in text
+    assert str(root) not in text
+    assert "return user ==" not in text
+
+    response = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{report_id}?format=json"
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["schema_version"] == "1.0"
+    assert payload["repository"]["name"] == "review-repo"
+    assert payload["review"]["scope"] == "working"
+    assert payload["changed_files"][0]["path"] == "auth.py"
+    assert len(payload["findings"]) == 3
+    assert {item["status"] for item in payload["findings"]} >= {
+        "confirmed",
+        "potential",
+        "recommendation",
+    }
+    assert payload["citations"]
+    assert payload["freshness"]["state"] in {"partially_current", "stale"}
+    assert payload["report"]["partial"] is True
+    assert payload["warnings"]
+    assert payload["limitations"]
+    assert str(root) not in response.text
+    assert "api_key" not in response.text.casefold()
+
+
+def test_empty_findings_report_is_exportable(
+    review_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, root = review_client
+    result = _run_review(
+        client, repo["id"], root, monkeypatch, {"findings": [], "missing_context": None}
+    )
+    assert result["status"] == "no_findings"
+    assert result["report_id"]
+
+    markdown = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{result['report_id']}?format=markdown"
+    )
+    assert markdown.status_code == 200
+    assert "No evidence-backed findings" in markdown.text
+
+
+def test_malformed_review_has_no_exportable_report(
+    review_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, root = review_client
+    result = _run_review(client, repo["id"], root, monkeypatch, {})
+    assert result["status"] == "insufficient_evidence"
+    assert result["report_id"] is None
+
+    response = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/rep_{'a' * 32}?format=json"
+    )
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "review_report_not_found"
+
+
+def test_report_is_repository_scoped(
+    review_client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client, repo, root = review_client
+    result = _run_review(
+        client,
+        repo["id"],
+        root,
+        monkeypatch,
+        {"findings": []},
+    )
+    other_root = tmp_path / "other-report-repo"
+    init_repo(other_root)
+    write(other_root, "other.py", "def value():\n    return 1\n")
+    commit_all(other_root)
+    other = import_and_scan(client, other_root)
+
+    response = client.get(
+        f"/api/v1/repos/{other['id']}/review/reports/{result['report_id']}?format=markdown"
+    )
+    assert response.status_code == 404
+
+
+def test_report_rejects_credential_shaped_content(
+    review_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, root = review_client
+    modify_auth(root)
+    body = preview(client, repo["id"])
+    evidence_id = body["evidence"][0]["id"]
+    install_mock(
+        monkeypatch,
+        json.dumps(
+            {
+                "findings": [
+                    finding_payload(
+                        evidence_id,
+                        title="API_KEY='abcdefghijklmnopqrstuvwxyz123456'",
+                    )
+                ]
+            }
+        ),
+    )
+    result = review(client, repo["id"], body)
+    assert result["report_id"]
+
+    response = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{result['report_id']}?format=markdown"
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "review_report_sensitive"
+
+
+def test_report_size_limit_is_enforced(
+    review_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, root = review_client
+    result = _run_review(client, repo["id"], root, monkeypatch, {"findings": []})
+    monkeypatch.setattr("app.ai.review_report.MAX_REPORT_CHARS", 100)
+
+    response = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{result['report_id']}?format=markdown"
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "review_report_too_large"
+
+
+def test_report_revalidation_rejects_tampered_evidence(
+    review_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, root = review_client
+    result = _run_review(client, repo["id"], root, monkeypatch, {"findings": []})
+    record = get_report(repo["id"], result["report_id"])
+    record.review_context["evidence"][0]["path"] = "../outside.py"
+
+    response = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{result['report_id']}?format=json"
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "review_report_invalid"
+
+
+def test_report_preserves_truncated_state(
+    review_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, root = review_client
+    result = _run_review(client, repo["id"], root, monkeypatch, {"findings": []})
+    record = get_report(repo["id"], result["report_id"])
+    record.review_context["evidence_truncated"] = True
+
+    response = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{result['report_id']}?format=json"
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["report"]["truncated"] is True
+    assert payload["report"]["partial"] is True
+
+
+def test_deleting_repository_invalidates_reports(
+    review_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, root = review_client
+    result = _run_review(client, repo["id"], root, monkeypatch, {"findings": []})
+    report_id = result["report_id"]
+    assert report_id
+
+    deleted = client.delete(f"/api/v1/repos/{repo['id']}")
+    assert deleted.status_code == 204
+
+    response = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{report_id}?format=json"
+    )
+    assert response.status_code == 404
+
+
+def test_report_is_bound_to_the_reviewed_root(
+    review_client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client, repo, root = review_client
+    result = _run_review(client, repo["id"], root, monkeypatch, {"findings": []})
+    record = get_report(repo["id"], result["report_id"])
+    record.root_path = str((tmp_path / "different-root").resolve())
+
+    response = client.get(
+        f"/api/v1/repos/{repo['id']}/review/reports/{result['report_id']}?format=json"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "review_report_not_found"
+
+
+
+def test_report_filename_is_sanitized() -> None:
+    filename = report_filename("..\\evil/repo name", "rep_" + "a" * 32, "md")
+    assert "/" not in filename
+    assert "\\" not in filename
+    assert ".." not in filename
+    assert filename.endswith(".md")

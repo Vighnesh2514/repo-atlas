@@ -550,14 +550,18 @@ def test_hash_mismatch_is_detected_even_without_git_status(
 
     # Change and commit the file after indexing, then restore the indexed mtime
     # so neither Git status nor size/mtime reveals the stale snapshot.
-    _same_size_change(
+    target = root / "auth.py"
+    original = target.stat()
+    write(
         root,
         "auth.py",
-        'def login(user):\n    return user == "alice"\n',
         'def login(user):\n    return user == "bobby"\n',
     )
     git(root, "add", "auth.py")
     git(root, "commit", "-m", "same-size change")
+    os.utime(target, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert target.stat().st_size == original.st_size
+    assert target.stat().st_mtime_ns == original.st_mtime_ns
 
     payload = change_impact(client, repo["id"])
 
