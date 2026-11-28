@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
-import { PlaceholderPage } from "@/components/ui/placeholder-page";
+import { SettingsView } from "@/components/settings/settings-view";
+import { PageHeader } from "@/components/ui/page-header";
 
 export const metadata: Metadata = {
   title: "Settings",
@@ -8,17 +9,13 @@ export const metadata: Metadata = {
 
 export default function SettingsPage() {
   return (
-    <PlaceholderPage
-      title="Settings"
-      description="Configure indexing limits, appearance and AI provider consent."
-      phase="Phase 7"
-      icon="settings"
-      planned={[
-        "Indexing limits: file size caps, ignore rules and exclusions.",
-        "AI provider configuration with an explicit consent step.",
-        "Workspace preferences and data reset controls.",
-        "Environment files already configure the backend today; this screen will expose safe subset.",
-      ]}
-    />
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Settings & about"
+        description="Installation status, AI consent state, indexing details, privacy controls and current limitations."
+      />
+      <SettingsView />
+    </div>
   );
 }

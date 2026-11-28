@@ -253,11 +253,14 @@ function DependentRow({
 export function ChangeImpactPanel({
   repoId,
   status,
+  dataVersion = 0,
 }: {
   repoId: number | null;
   status: GitStatus | null;
+  dataVersion?: number;
 }) {
   const [report, setReport] = useState<ChangeImpactReport | null>(null);
+  const [reportVersion, setReportVersion] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reindexing, setReindexing] = useState(false);
@@ -281,6 +284,7 @@ export function ChangeImpactPanel({
       });
       if (request.current === current) {
         setReport(data);
+        setReportVersion(dataVersion);
       }
     } catch (caught) {
       if (request.current === current) {
@@ -292,7 +296,7 @@ export function ChangeImpactPanel({
         setLoading(false);
       }
     }
-  }, [repoId]);
+  }, [dataVersion, repoId]);
 
   const reindex = useCallback(async () => {
     if (repoId === null) {
@@ -405,6 +409,22 @@ export function ChangeImpactPanel({
         />
       ) : (
         <div className="space-y-4 p-4">
+          {reportVersion !== dataVersion ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 rounded-panel border border-warn/30 bg-warn/10 px-3.5 py-2.5 text-[11px] text-warn"
+            >
+              <Icon name="alert" className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">
+                Git changes were refreshed after this impact analysis. The results below are historical
+                and may not reflect the current working tree.
+              </span>
+              <Button variant="secondary" size="sm" onClick={() => void analyze()} disabled={loading}>
+                <Icon name="refresh" className="size-3.5" />
+                Re-run analysis
+              </Button>
+            </div>
+          ) : null}
           <div
             role="status"
             className={cn(

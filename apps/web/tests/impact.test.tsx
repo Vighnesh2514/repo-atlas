@@ -9,10 +9,12 @@ import { resetFlowControls } from "./react-flow-mock";
 
 const nav = vi.hoisted(() => ({
   params: new URLSearchParams("repo=1&path=core.py"),
+  replace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => nav.params,
+  useRouter: () => ({ replace: nav.replace }),
 }));
 
 vi.mock("next/link", () => ({

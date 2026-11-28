@@ -106,4 +106,25 @@ describe("CodeViewer", () => {
     await waitFor(() => expect(container.textContent).toContain("Parse failed"));
     expect(container.querySelector('[title="Syntax errors in file."]')).not.toBeNull();
   });
+
+  it("explains unsupported file types without pretending they are parsed", async () => {
+    installFetch([
+      (url) =>
+        url.includes("/file?")
+          ? jsonResponse({
+              ...FILE,
+              language: null,
+              extension: ".bin.txt",
+              parse_status: "skipped",
+              symbol_count: 0,
+            })
+          : undefined,
+    ]);
+
+    render(<CodeViewer repoId={1} path="notes.bin.txt" />);
+
+    expect(
+      await screen.findByText(/not parsed into symbols or dependencies/i),
+    ).toBeInTheDocument();
+  });
 });

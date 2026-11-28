@@ -404,9 +404,11 @@ function FindingCard({ finding, repoId }: { finding: ReviewFinding; repoId: numb
 export function ReviewPanel({
   repoId,
   status,
+  dataVersion = 0,
 }: {
   repoId: number | null;
   status: GitStatus | null;
+  dataVersion?: number;
 }) {
   const [reviewStatus, setReviewStatus] = useState<ReviewStatusResponse | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -415,6 +417,7 @@ export function ReviewPanel({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [result, setResult] = useState<ReviewResult | null>(null);
+  const [resultVersion, setResultVersion] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<ReviewReportFormat | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -474,6 +477,7 @@ export function ReviewPanel({
         }
         const value = await executeReview(repoId, scope, preview.payload_hash);
         setResult(value);
+        setResultVersion(dataVersion);
         setPreview(null);
       } catch (caught) {
         setError(friendlyError(caught));
@@ -481,7 +485,7 @@ export function ReviewPanel({
         setReviewing(false);
       }
     },
-    [preview, repoId, reviewing, scope],
+    [dataVersion, preview, repoId, reviewing, scope],
   );
 
   const grouped = useMemo(() => {
@@ -625,6 +629,27 @@ export function ReviewPanel({
         </div>
       ) : (
         <div className="space-y-4 p-4">
+          {resultVersion !== dataVersion ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 rounded-panel border border-warn/30 bg-warn/10 px-3.5 py-2.5 text-[11px] text-warn"
+            >
+              <Icon name="alert" className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">
+                Git changes were refreshed after this review. The findings and report below are
+                historical; review the current changes again before relying on them.
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void openPreview()}
+                disabled={previewLoading || reviewing}
+              >
+                <Icon name="refresh" className="size-3.5" />
+                Review current changes
+              </Button>
+            </div>
+          ) : null}
           <div
             role="status"
             className={cn(

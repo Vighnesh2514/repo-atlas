@@ -3,39 +3,28 @@ import { Panel } from "@/components/ui/panel";
 
 const roadmap = [
   {
-    phase: "Phase 4",
-    title: "Architecture map",
-    detail: "Interactive dependency graph with filters and neighborhoods.",
-    delivered: true,
-  },
-  {
-    phase: "Phase 5.1–5.3",
-    title: "Retrieval and AI foundation",
-    detail: "Search, validated evidence, context construction, providers and consent.",
-    delivered: true,
-  },
-  {
-    phase: "Phase 6",
-    title: "AI assistant",
-    detail: "Grounded answers, previews, citations and follow-up questions.",
-    delivered: true,
-  },
-  {
-    phase: "Phase 7",
-    title: "Transitive impact analysis",
-    detail: "Reverse dependency closure, depth, cycles, symbols and test candidates.",
-    delivered: true,
-  },
-  {
-    phase: "Phase 8.1",
+    phase: "8.1",
     title: "Git change intelligence",
     detail: "Secure read-only status, changed files, diffs and bounded local history.",
     delivered: true,
   },
   {
-    phase: "Phase 9",
-    title: "Hardening and release",
-    detail: "Accessibility, performance validation and release polish.",
+    phase: "8.2",
+    title: "Change impact analysis",
+    detail: "Changed symbols, reverse dependencies, chains, test suggestions and freshness.",
+    delivered: true,
+  },
+  {
+    phase: "8.3",
+    title: "Grounded AI review",
+    detail: "Preview-first, consented reviews with evidence-validated structured findings.",
+    delivered: true,
+  },
+  {
+    phase: "8.4",
+    title: "Review reports",
+    detail: "Validated Markdown and versioned JSON export from completed reviews.",
+    delivered: true,
   },
 ];
 
@@ -44,7 +33,7 @@ export function RoadmapPanel() {
     <Panel className="overflow-hidden">
       <div className="border-b border-line px-5 py-4">
         <h2 className="text-sm font-medium text-ink">Build roadmap</h2>
-        <p className="mt-0.5 text-[11px] text-ink-faint">Phase 8.1 is the newest phase</p>
+        <p className="mt-0.5 text-[11px] text-ink-faint">Phase 8 complete · 8.4 is the newest milestone</p>
       </div>
       <ul className="divide-y divide-line">
         {roadmap.map((item) => (

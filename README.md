@@ -20,6 +20,7 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Change Impact | ✅ Changed symbols, direct/transitive dependents, chains, test suggestions and freshness |
 | AI Code Review | ✅ Preview-first, consented reviews with evidence-validated structured findings |
 | Review Reports | ✅ Validated Markdown and versioned JSON export from completed reviews |
+| Settings & About | ✅ Installation, backend, AI, indexing, privacy and limitation status |
 | Source viewer | ✅ Syntax highlighting, line numbers, read-only, parse status |
 | Code Intelligence | ✅ AST symbols, parameters, imports, exports, resolution status |
 | Symbol navigation | ✅ Outline, nested methods, repo-wide symbol search, jump-to-line highlight |

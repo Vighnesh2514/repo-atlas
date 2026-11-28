@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ImpactGraph } from "@/components/impact/impact-graph";
@@ -15,6 +15,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { RepositoryReadinessNotice } from "@/components/repositories/repository-readiness-notice";
+import { RepositorySelector } from "@/components/repositories/repository-selector";
 import { Icon } from "@/components/ui/icons";
 import { Panel } from "@/components/ui/panel";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,7 +24,7 @@ import { fetchImpact, type ImpactNode, type ImpactReport } from "@/lib/api/impac
 import { listSymbols, type SymbolItem } from "@/lib/api/intelligence";
 import { getRepository, searchFiles, type SearchResult } from "@/lib/api/repos";
 import { errorMessage, formatCount } from "@/lib/format";
-import { useRepositories } from "@/lib/hooks/use-repositories";
+import { useRepositorySelection } from "@/lib/hooks/use-repository-selection";
 import { cn } from "@/lib/utils/cn";
 
 const DEPTH_OPTIONS = [1, 2, 3, 4, 5];
@@ -75,15 +77,20 @@ function SymbolSelect({
 }
 
 export function ImpactView() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const paramRepo = Number(searchParams.get("repo") ?? "");
   const initialRepo = Number.isInteger(paramRepo) && paramRepo > 0 ? paramRepo : null;
   const initialPath = searchParams.get("path") ?? "";
 
-  const { repositories, loading: reposLoading, error: reposError, refresh } = useRepositories();
-  const [requestedRepo, setRequestedRepo] = useState<number | null>(initialRepo);
-  const repository =
-    repositories.find((item) => item.id === requestedRepo) ?? repositories[0];
+  const {
+    repositories,
+    repository,
+    selectRepository: selectRepositoryId,
+    loading: reposLoading,
+    error: reposError,
+    refresh,
+  } = useRepositorySelection(initialRepo);
   const repoId = repository?.id ?? null;
 
   const [path, setPath] = useState(initialPath);
@@ -285,7 +292,8 @@ export function ImpactView() {
     generationRequest.current += 1;
     const nextId = Number(value);
     const nextRepository = repositories.find((item) => item.id === nextId);
-    setRequestedRepo(nextId);
+    selectRepositoryId(nextId);
+    router.replace(`/impact?repo=${nextId}`, { scroll: false });
     setPath("");
     setSymbolId(null);
     setReport(null);
@@ -368,23 +376,15 @@ export function ImpactView() {
 
   return (
     <div className="space-y-4">
+      <RepositoryReadinessNotice repository={repository} compact />
       <Panel className="p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-[11px] text-ink-faint">
-            <span className="sr-only">Repository</span>
-            <select
-              value={repository.id}
-              onChange={(event) => selectRepository(event.target.value)}
-              aria-label="Impact repository"
-              className="h-8 max-w-[220px] rounded-lg border border-line bg-surface px-2 text-[11px] text-ink focus:border-accent/60 focus:outline-none"
-            >
-              {repositories.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <RepositorySelector
+            repositories={repositories}
+            value={repository.id}
+            onChange={(nextRepoId) => selectRepository(String(nextRepoId))}
+            ariaLabel="Impact repository"
+          />
 
           <label className="flex items-center gap-1.5 text-[11px] text-ink-faint">
             <span className="shrink-0">Depth</span>

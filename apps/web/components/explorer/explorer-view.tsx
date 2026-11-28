@@ -8,6 +8,8 @@ import { CodeViewer } from "@/components/code/code-viewer";
 import { FileSearch } from "@/components/explorer/file-search";
 import { FileTree } from "@/components/explorer/file-tree";
 import { SymbolOutline } from "@/components/explorer/symbol-outline";
+import { RepositorySelector } from "@/components/repositories/repository-selector";
+import { RepositoryReadinessNotice } from "@/components/repositories/repository-readiness-notice";
 import { RepositoryStatusBadge } from "@/components/repositories/repository-status";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -15,7 +17,7 @@ import { Icon } from "@/components/ui/icons";
 import { Panel } from "@/components/ui/panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCount } from "@/lib/format";
-import { useRepositories } from "@/lib/hooks/use-repositories";
+import { useRepositorySelection } from "@/lib/hooks/use-repository-selection";
 import { cn } from "@/lib/utils/cn";
 
 type ExplorerTab = "files" | "symbols";
@@ -31,12 +33,19 @@ function parseLine(value: string | null): number | null {
 export function ExplorerView() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { repositories, loading, error, refresh } = useRepositories();
+  const requestedId = Number(searchParams.get("repo") ?? "");
+  const {
+    repositories,
+    repository,
+    selectRepository,
+    loading,
+    error,
+    refresh,
+  } = useRepositorySelection(
+    Number.isInteger(requestedId) && requestedId > 0 ? requestedId : null,
+  );
   const [tab, setTab] = useState<ExplorerTab>("files");
 
-  const requestedId = Number(searchParams.get("repo") ?? "");
-  const repository =
-    repositories.find((item) => item.id === requestedId) ?? repositories[0];
   const filePath = searchParams.get("path") ?? "";
   const focusLine = parseLine(searchParams.get("line"));
   const focusEndLine = parseLine(searchParams.get("endLine"));
@@ -69,6 +78,8 @@ export function ExplorerView() {
   );
 
   const changeRepository = (value: string) => {
+    const nextId = Number(value);
+    selectRepository(nextId);
     const params = new URLSearchParams({ repo: value });
     router.replace(`/explorer?${params.toString()}`, { scroll: false });
   };
@@ -125,22 +136,14 @@ export function ExplorerView() {
 
   return (
     <div className="space-y-4">
+      <RepositoryReadinessNotice repository={repository} compact />
       <div className="flex flex-wrap items-center gap-3">
-        <label className="sr-only" htmlFor="repository-select">
-          Repository
-        </label>
-        <select
-          id="repository-select"
+        <RepositorySelector
+          repositories={repositories}
           value={repository.id}
-          onChange={(event) => changeRepository(event.target.value)}
-          className="h-9 max-w-xs rounded-lg border border-line bg-surface px-3 text-xs text-ink focus:border-accent/60 focus:outline-none"
-        >
-          {repositories.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
+          onChange={(repoId) => changeRepository(String(repoId))}
+          ariaLabel="Repository"
+        />
         <RepositoryStatusBadge status={repository.status} />
         <span className="text-[11px] text-ink-faint">
           {formatCount(repository.file_count)} files · {formatCount(repository.directory_count)}{" "}

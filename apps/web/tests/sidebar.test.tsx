@@ -51,6 +51,6 @@ describe("Sidebar", () => {
   it("states the local-first guarantee", () => {
     render(<Sidebar />);
 
-    expect(screen.getByText(/parsed on this machine/i)).toBeInTheDocument();
+    expect(screen.getByText(/indexing and analysis run locally/i)).toBeInTheDocument();
   });
 });

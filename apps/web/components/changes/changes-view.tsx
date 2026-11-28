@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ChangesSidebar } from "@/components/changes/changes-sidebar";
@@ -16,6 +16,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icons";
 import { Panel } from "@/components/ui/panel";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RepositoryReadinessNotice } from "@/components/repositories/repository-readiness-notice";
 import {
   fetchGitChanges,
   fetchGitCommits,
@@ -31,7 +32,7 @@ import {
 } from "@/lib/api/git";
 import { ApiError } from "@/lib/api/client";
 import { errorMessage } from "@/lib/format";
-import { useRepositories } from "@/lib/hooks/use-repositories";
+import { useRepositorySelection } from "@/lib/hooks/use-repository-selection";
 import { cn } from "@/lib/utils/cn";
 
 type LoadState<T> = { key: string; data?: T; error?: string };
@@ -56,15 +57,20 @@ function diffScopeFor(change: GitChange, scope: GitChangeScope): GitDiffScope {
 }
 
 export function ChangesView() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const paramRepo = Number(searchParams.get("repo") ?? "");
   const initialRepo = Number.isInteger(paramRepo) && paramRepo > 0 ? paramRepo : null;
   const initialPath = searchParams.get("path");
 
-  const { repositories, loading: reposLoading, error: reposError, refresh } = useRepositories();
-  const [requestedRepo, setRequestedRepo] = useState<number | null>(initialRepo);
-  const repository =
-    repositories.find((item) => item.id === requestedRepo) ?? repositories[0];
+  const {
+    repositories,
+    repository,
+    selectRepository: selectRepositoryId,
+    loading: reposLoading,
+    error: reposError,
+    refresh,
+  } = useRepositorySelection(initialRepo);
   const repoId = repository?.id ?? null;
 
   const [scope, setScope] = useState<GitChangeScope>("all");
@@ -73,7 +79,8 @@ export function ChangesView() {
 
   const statusKey = `${repoId ?? "none"}:${refreshToken}`;
   const [statusLoad, setStatusLoad] = useState<LoadState<GitStatus> | null>(null);
-  const status = statusLoad?.key === statusKey ? statusLoad.data : null;
+  const statusRepoKey = repoId === null ? null : String(repoId);
+  const status = statusLoad?.key.split(":")[0] === statusRepoKey ? statusLoad.data : null;
   const statusError = statusLoad?.key === statusKey ? statusLoad.error : undefined;
   const statusLoading = repoId !== null && statusLoad?.key !== statusKey;
 
@@ -216,7 +223,9 @@ export function ChangesView() {
   };
 
   const changeRepository = (value: string) => {
-    setRequestedRepo(Number(value));
+    const nextId = Number(value);
+    selectRepositoryId(nextId);
+    router.replace(`/changes?repo=${nextId}`, { scroll: false });
     setSelectedPath(null);
     setScope("all");
   };
@@ -267,6 +276,7 @@ export function ChangesView() {
 
   return (
     <div className="space-y-4">
+      <RepositoryReadinessNotice repository={repository} compact />
       <GitStatusHeader status={status ?? null} loading={statusLoading} onRefresh={refreshAll} />
 
       {statusError ? (
@@ -405,11 +415,21 @@ export function ChangesView() {
       )}
 
       {status?.available ? (
-        <ChangeImpactPanel key={repoId ?? "none"} repoId={repoId} status={status} />
+        <ChangeImpactPanel
+          key={repoId ?? "none"}
+          repoId={repoId}
+          status={status}
+          dataVersion={refreshToken}
+        />
       ) : null}
 
       {status?.available ? (
-        <ReviewPanel key={`review:${repoId ?? "none"}`} repoId={repoId} status={status} />
+        <ReviewPanel
+          key={`review:${repoId ?? "none"}`}
+          repoId={repoId}
+          status={status}
+          dataVersion={refreshToken}
+        />
       ) : null}
 
       {status?.available ? (

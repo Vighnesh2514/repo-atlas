@@ -107,7 +107,8 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
             Local-first by design
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-ink-faint">
-            Repositories are parsed on this machine. Nothing is uploaded.
+            Repository indexing and analysis run locally. Source evidence is sent to an external AI
+            provider only after you enable it and grant per-repository consent.
           </p>
         </div>
       </div>

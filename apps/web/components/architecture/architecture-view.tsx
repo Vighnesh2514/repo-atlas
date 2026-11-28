@@ -18,6 +18,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GraphDetailsPanel } from "@/components/architecture/graph-details";
 import { GraphStatsPanel } from "@/components/architecture/graph-stats";
 import { FileNode, type FileNodeData } from "@/components/architecture/file-node";
+import { RepositorySelector } from "@/components/repositories/repository-selector";
+import { RepositoryReadinessNotice } from "@/components/repositories/repository-readiness-notice";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icons";
@@ -35,7 +37,7 @@ import {
   type GraphOverview,
 } from "@/lib/api/graph";
 import { errorMessage, formatCount } from "@/lib/format";
-import { useRepositories } from "@/lib/hooks/use-repositories";
+import { useRepositorySelection } from "@/lib/hooks/use-repository-selection";
 import { layoutGraph, NODE_HEIGHT, NODE_WIDTH } from "@/lib/graph/layout";
 import { cn } from "@/lib/utils/cn";
 
@@ -88,10 +90,14 @@ function FilterSelect({
 }
 
 function ArchitectureWorkspace() {
-  const { repositories, loading: reposLoading, error: reposError, refresh } = useRepositories();
-  const [requestedRepo, setRequestedRepo] = useState<number | null>(null);
-  const repository =
-    repositories.find((item) => item.id === requestedRepo) ?? repositories[0];
+  const {
+    repositories,
+    repository,
+    selectRepository,
+    loading: reposLoading,
+    error: reposError,
+    refresh,
+  } = useRepositorySelection();
   const repoId = repository?.id ?? null;
 
   const [directory, setDirectory] = useState("");
@@ -539,29 +545,21 @@ function ArchitectureWorkspace() {
 
   return (
     <div className="space-y-4">
+      <RepositoryReadinessNotice repository={repository} compact />
       <Panel className="p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-[11px] text-ink-faint">
-            <span className="sr-only">Repository</span>
-            <select
-              value={repository.id}
-              onChange={(event) => {
-                setRequestedRepo(Number(event.target.value));
-                setNeighborhood(null);
-                setSelectedNodeId(null);
-                setSelectedEdge(null);
-                setSideTab("statistics");
-              }}
-              aria-label="Repository"
-              className="h-8 max-w-[200px] rounded-lg border border-line bg-surface px-2 text-[11px] text-ink focus:border-accent/60 focus:outline-none"
-            >
-              {repositories.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <RepositorySelector
+            repositories={repositories}
+            value={repository.id}
+            onChange={(nextRepoId) => {
+              selectRepository(nextRepoId);
+              setNeighborhood(null);
+              setSelectedNodeId(null);
+              setSelectedEdge(null);
+              setSideTab("statistics");
+            }}
+            ariaLabel="Repository"
+          />
 
           <FilterSelect
             label="Language filter"

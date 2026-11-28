@@ -348,7 +348,7 @@ describe("ReviewPanel", () => {
   it("previews exact evidence locally and renders validated findings", async () => {
     const mock = routes();
     installFetch(mock.handlers);
-    render(<ReviewPanel repoId={1} status={GIT_STATUS} />);
+    const view = render(<ReviewPanel repoId={1} status={GIT_STATUS} />);
 
     expect(await screen.findByText(/Ready with mock\/mock-model/)).toBeInTheDocument();
     await userEvent.click(screen.getAllByRole("button", { name: "Review changes" })[0]);
@@ -371,6 +371,11 @@ describe("ReviewPanel", () => {
       "/explorer?repo=1&path=auth.py&line=1&endLine=2",
     );
     expect(mock.executeCalls()).toBe(1);
+
+    view.rerender(<ReviewPanel repoId={1} status={GIT_STATUS} dataVersion={1} />);
+    expect(
+      await screen.findByText(/Git changes were refreshed after this review/),
+    ).toBeInTheDocument();
   });
 
   it("downloads a validated Markdown report with a safe filename", async () => {

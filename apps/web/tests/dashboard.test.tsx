@@ -53,6 +53,9 @@ describe("Dashboard", () => {
     expect(screen.getByRole("heading", { name: "Import a repository" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Recent repositories" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "System status" })).toBeInTheDocument();
+    expect(screen.getByText("Phase 8 complete · 8.4 is the newest milestone")).toBeInTheDocument();
+    expect(screen.getByText("Review reports")).toBeInTheDocument();
+    expect(screen.queryByText("Phase 9")).not.toBeInTheDocument();
 
     expect(await screen.findByText("No repositories yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /open repository manager/i })).toHaveAttribute(

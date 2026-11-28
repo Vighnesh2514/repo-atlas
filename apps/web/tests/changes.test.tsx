@@ -8,10 +8,12 @@ import { installFetch, jsonResponse, repositoryFixture } from "./mock-api";
 
 const nav = vi.hoisted(() => ({
   params: new URLSearchParams("repo=1&path=app.py"),
+  replace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => nav.params,
+  useRouter: () => ({ replace: nav.replace }),
 }));
 
 vi.mock("next/link", () => ({
@@ -680,6 +682,11 @@ describe("ChangesView", () => {
       String(url).includes("/change-impact"),
     );
     expect(String(impactCall?.[0])).toContain("max_changed_files=200");
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(
+      await screen.findByText(/Git changes were refreshed after this impact analysis/),
+    ).toBeInTheDocument();
   });
 
   it("labels stale analysis as provisional", async () => {

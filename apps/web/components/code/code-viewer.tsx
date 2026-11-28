@@ -213,6 +213,12 @@ export function CodeViewer({ repoId, path, focusLine, focusEndLine }: CodeViewer
         </div>
       </div>
 
+      {!file.language ? (
+        <p className="border-b border-line bg-canvas/40 px-4 py-1.5 text-[11px] text-ink-faint">
+          This file type is not parsed into symbols or dependencies. Its text is shown read-only.
+        </p>
+      ) : null}
+
       {tooLargeToHighlight ? (
         <p className="border-b border-line bg-warn/5 px-4 py-1.5 text-[11px] text-warn">
           Large file — syntax highlighting disabled for performance.
