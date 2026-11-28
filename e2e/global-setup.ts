@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { e2eEnv } from "./fixtures/env";
+import { getAIStubState, resetAIStub } from "./support/ai";
 
 function verifyManifest(): void {
   const manifestPath = path.join(e2eEnv.distDir, "routes-manifest.json");
@@ -54,6 +55,45 @@ async function verifyProxyIsolation(): Promise<void> {
       throw new Error(`The direct E2E API returned an invalid sentinel payload.`);
     }
     sentinelId = sentinel.id as number;
+
+    const aiStatusResponse = await fetch(
+      `${e2eEnv.apiUrl}/api/v1/repos/${sentinelId}/ai/status`,
+      { signal: AbortSignal.timeout(10_000) },
+    );
+    if (!aiStatusResponse.ok) {
+      throw new Error(
+        `Direct E2E API AI status failed with HTTP ${aiStatusResponse.status}: ` +
+          `${await aiStatusResponse.text()}`,
+      );
+    }
+    const aiStatus = (await aiStatusResponse.json()) as {
+      provider?: string;
+      model?: string | null;
+      local?: boolean;
+      configured?: boolean;
+      config_error?: string | null;
+    };
+    if (e2eEnv.aiMode) {
+      if (
+        aiStatus.provider !== "openai_compatible" ||
+        aiStatus.model !== "e2e-stub" ||
+        aiStatus.local !== true ||
+        aiStatus.configured !== true ||
+        aiStatus.config_error !== null
+      ) {
+        throw new Error(
+          `The backend is not using the isolated AI stub: ${JSON.stringify(aiStatus)}`,
+        );
+      }
+    } else if (
+      aiStatus.provider !== "mock" ||
+      aiStatus.model !== "e2e-mock" ||
+      aiStatus.configured !== true
+    ) {
+      throw new Error(
+        `The backend is not using the B1 mock provider: ${JSON.stringify(aiStatus)}`,
+      );
+    }
 
     const proxyResponse = await fetch(`${e2eEnv.webUrl}/api/v1/repos`, {
       signal: AbortSignal.timeout(10_000),
@@ -130,6 +170,17 @@ export default async function globalSetup(): Promise<void> {
   }
 
   await verifyProxyIsolation();
+
+  if (e2eEnv.aiMode) {
+    const state = await getAIStubState();
+    if (state.calls !== 0) {
+      throw new Error(
+        `The isolated AI stub recorded ${state.calls} provider call(s) before the tests started.`,
+      );
+    }
+    await resetAIStub();
+    console.log("[e2e] Verified the isolated AI stub with zero provider calls.");
+  }
 
   const proxyResponse = await fetch(`${e2eEnv.webUrl}/api/v1/repos`, {
     signal: AbortSignal.timeout(10_000),

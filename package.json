@@ -15,6 +15,7 @@
     "test": "npm run test --workspace @repo-atlas/web",
     "test:backend": "cd apps/api && python -m pytest",
     "test:e2e": "node scripts/e2e.mjs",
+    "test:e2e:ai": "node scripts/e2e.mjs --ai",
     "test:e2e:ui": "node scripts/e2e.mjs --ui",
     "test:e2e:install": "node node_modules/@playwright/test/cli.js install chromium",
     "test:e2e:signal": "node scripts/regression-e2e-signal.mjs",

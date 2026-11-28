@@ -18,6 +18,7 @@
  * produce a non-zero exit code.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -33,6 +34,12 @@ const distDirName = ".next-e2e";
 const distDir = path.join(webDir, distDirName);
 const KEEP_DATA = process.env.E2E_KEEP_DATA === "1";
 const FORBIDDEN_PORTS = new Set([3000, 8000]);
+const AI_MODE = process.argv.includes("--ai");
+const AI_STUB_SCRIPT = path.join(root, "e2e", "fixtures", "ai-stub.mjs");
+const AI_SPECS = [
+  "e2e/specs/ai-grounding.spec.ts",
+  "e2e/specs/ai-review-report.spec.ts",
+];
 
 /** Set from the SIGINT/SIGTERM handler. */
 let signalReceived = null;
@@ -40,6 +47,7 @@ let signalCode = 0;
 
 /** Active child processes, tracked for cancellation and final cleanup. */
 let temporaryRoot = null;
+let aiStubProcess = null;
 let apiProcess = null;
 let webProcess = null;
 let playwrightProcess = null;
@@ -130,6 +138,14 @@ async function selectPorts() {
   return { apiPort, webPort };
 }
 
+async function selectAuxPort(excluded) {
+  let port = await findFreePort();
+  while (FORBIDDEN_PORTS.has(port) || excluded.has(port)) {
+    port = await findFreePort();
+  }
+  return port;
+}
+
 function resolvePython() {
   if (process.env.E2E_PYTHON) {
     assertFile(process.env.E2E_PYTHON, "E2E_PYTHON");
@@ -169,6 +185,9 @@ function sanitizeChildEnvironment(source = process.env) {
 function verifyTooling(python) {
   assertFile(nextBin, "Next.js CLI");
   assertFile(playwrightCli, "Playwright CLI");
+  if (AI_MODE) {
+    assertFile(AI_STUB_SCRIPT, "AI E2E stub");
+  }
 
   const pythonCheck = spawnSync(python, ["-c", "import fastapi, uvicorn"], {
     cwd: apiDir,
@@ -191,7 +210,39 @@ function verifyTooling(python) {
   }
 }
 
-function buildEnvironment({ e2eRoot, dataDir, reposDir, apiPort, webPort, python }) {
+function buildEnvironment({
+  e2eRoot,
+  dataDir,
+  reposDir,
+  apiPort,
+  webPort,
+  python,
+  aiStubPort,
+}) {
+  const aiSettings = AI_MODE
+    ? {
+        REPO_ATLAS_AI_PROVIDER: "openai_compatible",
+        REPO_ATLAS_AI_MODEL: "e2e-stub",
+        REPO_ATLAS_AI_BASE_URL: `http://127.0.0.1:${aiStubPort}/v1`,
+        REPO_ATLAS_AI_API_KEY: "",
+        REPO_ATLAS_AI_TIMEOUT_SECONDS: "5",
+        REPO_ATLAS_AI_MAX_CONTEXT_TOKENS: "8000",
+        REPO_ATLAS_AI_MAX_OUTPUT_TOKENS: "1000",
+        REPO_ATLAS_AI_TEMPERATURE: "0",
+        REPO_ATLAS_AI_MAX_RETRIES: "0",
+      }
+    : {
+        REPO_ATLAS_AI_PROVIDER: "mock",
+        REPO_ATLAS_AI_MODEL: "e2e-mock",
+        REPO_ATLAS_AI_BASE_URL: "",
+        REPO_ATLAS_AI_API_KEY: "",
+        REPO_ATLAS_AI_TIMEOUT_SECONDS: "30",
+        REPO_ATLAS_AI_MAX_CONTEXT_TOKENS: "6000",
+        REPO_ATLAS_AI_MAX_OUTPUT_TOKENS: "800",
+        REPO_ATLAS_AI_TEMPERATURE: "0.1",
+        REPO_ATLAS_AI_MAX_RETRIES: "1",
+      };
+
   return {
     ...sanitizeChildEnvironment(),
     // Backend contract. Explicit values win over apps/api/.env (dotenv override=False).
@@ -200,10 +251,7 @@ function buildEnvironment({ e2eRoot, dataDir, reposDir, apiPort, webPort, python
     REPO_ATLAS_LOG_JSON: "false",
     REPO_ATLAS_DATA_DIR: dataDir,
     REPO_ATLAS_AI_ENABLED: "true",
-    REPO_ATLAS_AI_PROVIDER: "mock",
-    REPO_ATLAS_AI_MODEL: "e2e-mock",
-    REPO_ATLAS_AI_BASE_URL: "",
-    REPO_ATLAS_AI_API_KEY: "",
+    ...aiSettings,
     // Pin the documented defaults so apps/api/.env cannot change scan,
     // graph or Git behaviour underneath the E2E fixtures.
     REPO_ATLAS_MAX_FILE_BYTES: "1048576",
@@ -224,13 +272,17 @@ function buildEnvironment({ e2eRoot, dataDir, reposDir, apiPort, webPort, python
     BACKEND_API_URL: `http://127.0.0.1:${apiPort}`,
     NEXT_DIST_DIR: distDirName,
     NEXT_TELEMETRY_DISABLED: "1",
-    // Test-runner contract.
+    // Test-runner contract. The AI control token is added only to the
+    // Playwright and stub child environments, never to the API/web processes.
     E2E_ROOT: e2eRoot,
     E2E_REPOS_DIR: reposDir,
     E2E_WEB_PORT: String(webPort),
     E2E_API_PORT: String(apiPort),
     E2E_PYTHON: python,
     E2E_KEEP_DATA: KEEP_DATA ? "1" : "0",
+    E2E_AI_MODE: AI_MODE ? "1" : "0",
+    E2E_AI_STUB_URL: AI_MODE ? `http://127.0.0.1:${aiStubPort}` : "",
+    E2E_AI_STUB_TOKEN: "",
   };
 }
 
@@ -478,6 +530,7 @@ async function stopAllChildren() {
     stopProcessOnce(playwrightProcess, "playwright"),
     stopProcessOnce(webProcess, "web"),
     stopProcessOnce(apiProcess, "api"),
+    stopProcessOnce(aiStubProcess, "ai-stub"),
   ]);
   return results.every((result) => result.status === "fulfilled" && result.value === true);
 }
@@ -552,6 +605,13 @@ async function main() {
   verifyTooling(python);
   const { apiPort, webPort } = await selectPorts();
 
+  let aiStubPort = null;
+  let aiStubToken = "";
+  if (AI_MODE) {
+    aiStubPort = await selectAuxPort(new Set([apiPort, webPort]));
+    aiStubToken = randomBytes(32).toString("hex");
+  }
+
   let exitCode = 1;
 
   try {
@@ -561,15 +621,28 @@ async function main() {
     mkdirSync(dataDir, { recursive: true });
     mkdirSync(reposDir, { recursive: true });
 
-    const env = buildEnvironment({ e2eRoot: temporaryRoot, dataDir, reposDir, apiPort, webPort, python });
+    const env = buildEnvironment({
+      e2eRoot: temporaryRoot,
+      dataDir,
+      reposDir,
+      apiPort,
+      webPort,
+      python,
+      aiStubPort,
+    });
     const apiLog = path.join(temporaryRoot, "api.log");
     const webLog = path.join(temporaryRoot, "web.log");
+    const aiStubLog = path.join(temporaryRoot, "ai-stub.log");
     const webUrl = `http://127.0.0.1:${webPort}`;
     const apiUrl = `http://127.0.0.1:${apiPort}`;
+    const aiStubUrl = AI_MODE ? `http://127.0.0.1:${aiStubPort}` : null;
 
     log(`Root: ${temporaryRoot}`);
     log(`API:  ${apiUrl}`);
     log(`Web:  ${webUrl}`);
+    if (aiStubUrl) {
+      log(`AI:   ${aiStubUrl}`);
+    }
     log(`Data: ${dataDir}`);
     log(`Build: ${distDir}`);
 
@@ -578,6 +651,26 @@ async function main() {
     checkCancelled();
     verifyBuildManifest(apiPort);
     checkCancelled();
+
+    if (AI_MODE) {
+      const stubEnv = {
+        ...env,
+        E2E_AI_STUB_PORT: String(aiStubPort),
+        E2E_AI_STUB_TOKEN: aiStubToken,
+        E2E_AI_STUB_MODEL: "e2e-stub",
+      };
+      aiStubProcess = startProcess(
+        process.execPath,
+        [AI_STUB_SCRIPT],
+        { cwd: root, env: stubEnv },
+        "ai-stub",
+        aiStubLog,
+      );
+      log("AI stub started; awaiting readiness.");
+      await waitForHttp(`${aiStubUrl}/__e2e/health`, aiStubProcess, "AI stub", 30_000);
+      log(`Verified AI stub at ${aiStubUrl} (loopback only).`);
+      checkCancelled();
+    }
 
     apiProcess = startProcess(
       python,
@@ -621,11 +714,54 @@ async function main() {
     log("Verified web -> Next rewrite -> E2E API health path.");
     checkCancelled();
 
-    const args = process.argv.slice(2);
+    if (AI_MODE) {
+      const webControlProbe = await fetch(`${webUrl}/__e2e/health`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      const webControlBody = await webControlProbe.text().catch(() => "");
+      if (webControlBody.includes("repoatlas-ai-stub")) {
+        fail("The AI stub control endpoint is reachable through the Next.js web server.");
+      }
+
+      const stubControlProbe = await fetch(`${aiStubUrl}/__e2e/state`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (stubControlProbe.status !== 401) {
+        fail(
+          `The AI stub control endpoint did not require its token (HTTP ${stubControlProbe.status}).`,
+        );
+      }
+      log("Verified the AI stub control endpoint is loopback-only, token-gated and not proxied.");
+
+      const stateResponse = await fetch(`${aiStubUrl}/__e2e/state`, {
+        headers: { "x-e2e-token": aiStubToken },
+        signal: AbortSignal.timeout(5_000),
+      });
+      checkCancelled();
+      if (!stateResponse.ok) {
+        fail(`The AI stub control endpoint failed with HTTP ${stateResponse.status}.`);
+      }
+      const state = await stateResponse.json();
+      if (state?.calls !== 0) {
+        fail(`The AI stub received ${state?.calls} provider call(s) before Playwright started.`);
+      }
+      log("Verified the AI stub has not been called before the browser tests.");
+      checkCancelled();
+    }
+
+    const userArgs = process.argv.slice(2).filter((arg) => arg !== "--ai");
+    const hasSpecArg = userArgs.some((arg) => arg.endsWith(".spec.ts"));
+    const playwrightArgs =
+      AI_MODE && !hasSpecArg ? [...userArgs, ...AI_SPECS] : userArgs;
+    const playwrightEnv =
+      AI_MODE && aiStubUrl
+        ? { ...env, E2E_AI_STUB_URL: aiStubUrl, E2E_AI_STUB_TOKEN: aiStubToken }
+        : env;
+
     checkCancelled();
-    const playwright = spawn(process.execPath, [playwrightCli, "test", ...args], {
+    const playwright = spawn(process.execPath, [playwrightCli, "test", ...playwrightArgs], {
       cwd: root,
-      env,
+      env: playwrightEnv,
       stdio: "inherit",
       windowsHide: false,
     });

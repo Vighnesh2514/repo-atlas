@@ -4,6 +4,7 @@ import { e2eEnv } from "./e2e/fixtures/env";
 
 export default defineConfig({
   testDir: "./e2e/specs",
+  testIgnore: e2eEnv.aiMode ? undefined : ["**/ai-*.spec.ts"],
   outputDir: "test-results",
   fullyParallel: false,
   workers: 1,

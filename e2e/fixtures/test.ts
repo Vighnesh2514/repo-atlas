@@ -1,7 +1,7 @@
 import { expect, request, test as base, type APIRequestContext } from "@playwright/test";
 
 import { e2eEnv, isLoopbackHost } from "./env";
-import { createTestRepo, type TestRepo } from "./test-repo";
+import { createTestRepo, type TestRepo, type TestRepoOptions } from "./test-repo";
 import {
   deleteRepositorySafely,
   registerRepository,
@@ -11,13 +11,11 @@ import {
 } from "../support/api";
 
 export interface RepoFactory {
-  fixture(options?: { mutate?: boolean; name?: string }): TestRepo;
+  fixture(options?: TestRepoOptions): TestRepo;
   register(fixture: TestRepo, options?: { scan?: boolean }): Promise<Repository>;
-  create(options?: {
-    mutate?: boolean;
-    name?: string;
-    scan?: boolean;
-  }): Promise<{ fixture: TestRepo; repository: Repository }>;
+  create(
+    options?: TestRepoOptions & { scan?: boolean },
+  ): Promise<{ fixture: TestRepo; repository: Repository }>;
 }
 
 type WorkerFixtures = {

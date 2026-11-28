@@ -1,6 +1,12 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+export function isLoopbackHost(hostname: string): boolean {
+  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
+}
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value) {
@@ -59,14 +65,85 @@ if (process.env.REPO_ATLAS_ENV !== "test") {
 if (process.env.REPO_ATLAS_AI_ENABLED !== "true") {
   throw new Error("REPO_ATLAS_AI_ENABLED must be true for browser E2E.");
 }
-if (process.env.REPO_ATLAS_AI_PROVIDER !== "mock") {
-  throw new Error("REPO_ATLAS_AI_PROVIDER must be mock for browser E2E.");
+
+const aiMode = process.env.E2E_AI_MODE === "1";
+const aiStubUrl = process.env.E2E_AI_STUB_URL ?? "";
+const aiStubToken = process.env.E2E_AI_STUB_TOKEN ?? "";
+
+function assertPinnedEnvironment(
+  expected: Record<string, string>,
+  mode: string,
+): void {
+  for (const [name, value] of Object.entries(expected)) {
+    if ((process.env[name] ?? "") !== value) {
+      throw new Error(`${name} must be ${JSON.stringify(value)} in ${mode} browser E2E.`);
+    }
+  }
 }
-if (process.env.REPO_ATLAS_AI_MODEL !== "e2e-mock") {
-  throw new Error("REPO_ATLAS_AI_MODEL must be e2e-mock for browser E2E.");
-}
-if ((process.env.REPO_ATLAS_AI_BASE_URL ?? "") !== "" || (process.env.REPO_ATLAS_AI_API_KEY ?? "") !== "") {
-  throw new Error("REPO_ATLAS_AI_BASE_URL and REPO_ATLAS_AI_API_KEY must be empty for browser E2E.");
+
+if (aiMode) {
+  if (process.env.REPO_ATLAS_AI_PROVIDER !== "openai_compatible") {
+    throw new Error("REPO_ATLAS_AI_PROVIDER must be openai_compatible in AI E2E mode.");
+  }
+  if (process.env.REPO_ATLAS_AI_MODEL !== "e2e-stub") {
+    throw new Error("REPO_ATLAS_AI_MODEL must be e2e-stub in AI E2E mode.");
+  }
+  let stub: URL;
+  try {
+    stub = new URL(aiStubUrl);
+  } catch {
+    throw new Error("E2E_AI_STUB_URL must be a valid loopback URL in AI E2E mode.");
+  }
+  if (!isLoopbackHost(stub.hostname) || stub.protocol !== "http:") {
+    throw new Error("The AI stub URL must use http on a loopback host.");
+  }
+  if ((process.env.REPO_ATLAS_AI_BASE_URL ?? "") !== `${aiStubUrl}/v1`) {
+    throw new Error("REPO_ATLAS_AI_BASE_URL must point at the isolated AI stub.");
+  }
+  if ((process.env.REPO_ATLAS_AI_API_KEY ?? "") !== "") {
+    throw new Error("REPO_ATLAS_AI_API_KEY must be empty for loopback AI E2E.");
+  }
+  if (aiStubToken.length < 16) {
+    throw new Error("E2E_AI_STUB_TOKEN must be present in AI E2E mode.");
+  }
+  assertPinnedEnvironment(
+    {
+      REPO_ATLAS_AI_TIMEOUT_SECONDS: "5",
+      REPO_ATLAS_AI_MAX_CONTEXT_TOKENS: "8000",
+      REPO_ATLAS_AI_MAX_OUTPUT_TOKENS: "1000",
+      REPO_ATLAS_AI_TEMPERATURE: "0",
+      REPO_ATLAS_AI_MAX_RETRIES: "0",
+    },
+    "AI",
+  );
+} else {
+  if (process.env.REPO_ATLAS_AI_PROVIDER !== "mock") {
+    throw new Error("REPO_ATLAS_AI_PROVIDER must be mock for browser E2E.");
+  }
+  if (process.env.REPO_ATLAS_AI_MODEL !== "e2e-mock") {
+    throw new Error("REPO_ATLAS_AI_MODEL must be e2e-mock for browser E2E.");
+  }
+  if (
+    (process.env.REPO_ATLAS_AI_BASE_URL ?? "") !== "" ||
+    (process.env.REPO_ATLAS_AI_API_KEY ?? "") !== ""
+  ) {
+    throw new Error(
+      "REPO_ATLAS_AI_BASE_URL and REPO_ATLAS_AI_API_KEY must be empty for browser E2E.",
+    );
+  }
+  if (aiStubUrl !== "" || aiStubToken !== "") {
+    throw new Error("The AI stub must not be configured for the mock browser E2E suite.");
+  }
+  assertPinnedEnvironment(
+    {
+      REPO_ATLAS_AI_TIMEOUT_SECONDS: "30",
+      REPO_ATLAS_AI_MAX_CONTEXT_TOKENS: "6000",
+      REPO_ATLAS_AI_MAX_OUTPUT_TOKENS: "800",
+      REPO_ATLAS_AI_TEMPERATURE: "0.1",
+      REPO_ATLAS_AI_MAX_RETRIES: "1",
+    },
+    "mock",
+  );
 }
 
 export const e2eEnv = {
@@ -80,10 +157,7 @@ export const e2eEnv = {
   apiUrl: `http://127.0.0.1:${apiPort}`,
   distDir,
   keepData: process.env.E2E_KEEP_DATA === "1",
+  aiMode,
+  aiStubUrl,
+  aiStubToken,
 } as const;
-
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-
-export function isLoopbackHost(hostname: string): boolean {
-  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
-}
