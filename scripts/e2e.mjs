@@ -37,6 +37,7 @@ const FORBIDDEN_PORTS = new Set([3000, 8000]);
 const AI_MODE = process.argv.includes("--ai");
 const AI_STUB_SCRIPT = path.join(root, "e2e", "fixtures", "ai-stub.mjs");
 const AI_SPECS = [
+  "e2e/specs/ai-stub.spec.ts",
   "e2e/specs/ai-grounding.spec.ts",
   "e2e/specs/ai-review-report.spec.ts",
 ];
@@ -410,7 +411,7 @@ function startProcess(command, args, options, label, logFile) {
   return child;
 }
 
-async function waitForHttp(url, child, label, timeoutMs = 120_000) {
+async function waitForHttp(url, child, label, timeoutMs = 120_000, headers = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     checkCancelled();
@@ -423,7 +424,10 @@ async function waitForHttp(url, child, label, timeoutMs = 120_000) {
       );
     }
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(2_000),
+        headers,
+      });
       if (response.ok) {
         checkCancelled();
         return;
@@ -667,8 +671,14 @@ async function main() {
         aiStubLog,
       );
       log("AI stub started; awaiting readiness.");
-      await waitForHttp(`${aiStubUrl}/__e2e/health`, aiStubProcess, "AI stub", 30_000);
-      log(`Verified AI stub at ${aiStubUrl} (loopback only).`);
+      await waitForHttp(
+        `${aiStubUrl}/__e2e/health`,
+        aiStubProcess,
+        "AI stub",
+        30_000,
+        { "x-e2e-token": aiStubToken },
+      );
+      log(`Verified AI stub at ${aiStubUrl} (loopback only, token-gated).`);
       checkCancelled();
     }
 

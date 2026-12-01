@@ -63,3 +63,4 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+pytest-b2-verify-*/

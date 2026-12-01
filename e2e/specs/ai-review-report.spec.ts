@@ -79,6 +79,9 @@ async function openReviewPreview(
   page: import("@playwright/test").Page,
   repoId: number,
 ): Promise<{ preview: ReviewPreviewPayload; dialog: import("@playwright/test").Locator }> {
+  // Wait for the Git status to load so that clicking "Review changes" actually
+  // triggers a preview request instead of a no-op while status is null.
+  await expect(page.getByTestId("git-head-short")).toBeVisible();
   const previewResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return (
@@ -127,6 +130,16 @@ test.describe.serial("validated AI review and report exports", () => {
   let successRepository: Repository;
   let failureFixture: TestRepo;
   let failureRepository: Repository;
+  let multiFixture: TestRepo;
+  let multiRepository: Repository;
+  let emptyFixture: TestRepo;
+  let emptyRepository: Repository;
+  let rateLimitFixture: TestRepo;
+  let rateLimitRepository: Repository;
+  let serverErrorFixture: TestRepo;
+  let serverErrorRepository: Repository;
+  let timeoutFixture: TestRepo;
+  let timeoutRepository: Repository;
 
   test.beforeAll(async ({ api }) => {
     await deleteAllRepositories(api);
@@ -147,6 +160,51 @@ test.describe.serial("validated AI review and report exports", () => {
     failureRepository = await registerRepository(api, failureFixture.path);
     await startScan(api, failureRepository.id);
     expect((await waitForScan(api, failureRepository.id)).status).toBe("completed");
+
+    multiFixture = createTestRepo({
+      name: "repoatlas-ai-review-multi",
+      variant: "review-multi",
+      aiScenario: "review-multi",
+    });
+    multiRepository = await registerRepository(api, multiFixture.path);
+    await startScan(api, multiRepository.id);
+    expect((await waitForScan(api, multiRepository.id)).status).toBe("completed");
+
+    emptyFixture = createTestRepo({
+      name: "repoatlas-ai-review-empty",
+      variant: "review-empty",
+      aiScenario: "review-empty",
+    });
+    emptyRepository = await registerRepository(api, emptyFixture.path);
+    await startScan(api, emptyRepository.id);
+    expect((await waitForScan(api, emptyRepository.id)).status).toBe("completed");
+
+    rateLimitFixture = createTestRepo({
+      name: "repoatlas-ai-review-429",
+      variant: "review-429",
+      aiScenario: "review-429",
+    });
+    rateLimitRepository = await registerRepository(api, rateLimitFixture.path);
+    await startScan(api, rateLimitRepository.id);
+    expect((await waitForScan(api, rateLimitRepository.id)).status).toBe("completed");
+
+    serverErrorFixture = createTestRepo({
+      name: "repoatlas-ai-review-500",
+      variant: "review-500",
+      aiScenario: "review-500",
+    });
+    serverErrorRepository = await registerRepository(api, serverErrorFixture.path);
+    await startScan(api, serverErrorRepository.id);
+    expect((await waitForScan(api, serverErrorRepository.id)).status).toBe("completed");
+
+    timeoutFixture = createTestRepo({
+      name: "repoatlas-ai-review-delay",
+      variant: "review-delay",
+      aiScenario: "review-delay",
+    });
+    timeoutRepository = await registerRepository(api, timeoutFixture.path);
+    await startScan(api, timeoutRepository.id);
+    expect((await waitForScan(api, timeoutRepository.id)).status).toBe("completed");
   });
 
   test.afterAll(async ({ api }) => {
@@ -325,6 +383,216 @@ test.describe.serial("validated AI review and report exports", () => {
     await expect(page.getByText(/Explicit source-transmission consent is required/i)).toBeVisible({
       timeout: 30_000,
     });
+
+    const { dialog } = await openReviewPreview(page, failureRepository.id);
+    const result = await confirmReview(page, failureRepository.id, dialog);
+    expect(result.status).toBe("insufficient_evidence");
+    expect(result.findings).toHaveLength(0);
+    expect(result.report_id).toBeNull();
+    await expectProviderCalls(1);
+    await expectLatestScenario("review-malformed");
+
+    await expect(
+      page.getByText(reviewSelectors.insufficient, { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      page.getByText("Export is available only for validated reviews."),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Export Markdown" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Export JSON" })).toBeDisabled();
+    await expectProviderCalls(1);
+  });
+
+  test("returns multiple validated findings with consistent evidence and citations", async ({
+    page,
+  }) => {
+    await page.goto(`/changes?repo=${multiRepository.id}`);
+    await expect(page.getByText("AI code review", { exact: true })).toBeVisible();
+
+    const { preview, dialog } = await openReviewPreview(page, multiRepository.id);
+    expect(preview.provider).toEqual({
+      name: "openai_compatible",
+      model: "e2e-stub",
+      local: true,
+    });
+    expect(preview.consent.current).toBe(false);
+    expect(preview.blocking_reasons).toContain("ai_consent_required");
+
+    const consent = dialog.getByRole("checkbox");
+    await consent.check();
+    const send = dialog.getByRole("button", { name: reviewSelectors.consentAndReview });
+    await expect(send).toBeEnabled();
+
+    const resultResponsePromise = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === `/api/v1/repos/${multiRepository.id}/review` &&
+        response.request().method() === "POST"
+      );
+    });
+    await send.click();
+    const resultResponse = await resultResponsePromise;
+    expect(resultResponse.status()).toBe(200);
+    const result = (await resultResponse.json()) as ReviewResultPayload;
+
+    expect(result.status).toBe("reviewed");
+    expect(result.findings.length).toBeGreaterThanOrEqual(2);
+    expect(result.report_id).toMatch(/^rep_[a-f0-9]{32}$/);
+    await expectProviderCalls(1);
+    await expectLatestScenario("review-multi");
+
+    for (const finding of result.findings) {
+      expect(finding.evidence_ids.length).toBeGreaterThan(0);
+      expect(finding.citations.length).toBeGreaterThan(0);
+      expect(finding.status).toBe("confirmed");
+      expect(finding.severity).toBe("high");
+      expect(["correctness", "test_coverage"]).toContain(finding.category);
+      // Every finding must cite changed-source evidence only.
+      for (const evidenceId of finding.evidence_ids) {
+        expect(preview.evidence.some((item) => item.id === evidenceId)).toBe(true);
+      }
+    }
+
+    await expect(page.getByText("reviewed", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expectProviderCalls(1);
+  });
+
+  test("returns legitimate no_findings with no fabricated findings and exportable report", async (
+    { page },
+    testInfo,
+  ) => {
+    await page.goto(`/changes?repo=${emptyRepository.id}`);
+    await expect(page.getByText("AI code review", { exact: true })).toBeVisible();
+
+    const { dialog } = await openReviewPreview(page, emptyRepository.id);
+    expect(dialog).toBeVisible();
+
+    const consent = dialog.getByRole("checkbox");
+    await consent.check();
+    const send = dialog.getByRole("button", { name: reviewSelectors.consentAndReview });
+    await expect(send).toBeEnabled();
+
+    const resultResponsePromise = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === `/api/v1/repos/${emptyRepository.id}/review` &&
+        response.request().method() === "POST"
+      );
+    });
+    await send.click();
+    const resultResponse = await resultResponsePromise;
+    expect(resultResponse.status()).toBe(200);
+    const result = (await resultResponse.json()) as ReviewResultPayload;
+
+    // `review-empty` returns no findings, which the backend validates as no_findings.
+    expect(result.status).toBe("no_findings");
+    expect(result.findings).toHaveLength(0);
+    // Backend rules allow exporting no_findings reviews, so a report_id is minted.
+    expect(result.report_id).toMatch(/^rep_[a-f0-9]{32}$/);
+    await expectProviderCalls(1);
+    await expectLatestScenario("review-empty");
+
+    await expect(
+      page.getByText("No evidence-backed findings were returned."),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Export Markdown" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled();
+
+    const markdownDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export Markdown" }).click();
+    const markdownDownload = await markdownDownloadPromise;
+    const markdownPath = testInfo.outputPath("review-report-no-findings.md");
+    await markdownDownload.saveAs(markdownPath);
+    const markdown = readFileSync(markdownPath, "utf8");
+    expect(markdown).toContain("# RepoAtlas Review Report");
+    expect(markdown).toContain("No evidence-backed findings were returned for this review.");
+    expect(markdown).toContain(result.report_id!);
+    expect(markdown).not.toContain(emptyFixture.path);
+    expect(markdown).not.toContain("e2e:review-empty");
+
+    const jsonDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export JSON" }).click();
+    const jsonDownload = await jsonDownloadPromise;
+    const jsonPath = testInfo.outputPath("review-report-no-findings.json");
+    await jsonDownload.saveAs(jsonPath);
+    const report = JSON.parse(readFileSync(jsonPath, "utf8")) as {
+      schema_version: string;
+      report: { report_id: string; status: string };
+      findings: ReviewFinding[];
+    };
+    expect(report.schema_version).toBe("1.0");
+    expect(report.report.report_id).toBe(result.report_id);
+    expect(report.report.status).toBe("no_findings");
+    expect(report.findings).toEqual([]);
+    await expectProviderCalls(1);
+  });
+
+  test("normalizes review provider failures without fabricating findings", async ({
+    page,
+  }) => {
+    async function captureReviewFailure(
+      repoId: number,
+      expectedStatus: number,
+    ) {
+      await page.goto(`/changes?repo=${repoId}`);
+      await expect(page.getByText("AI code review", { exact: true })).toBeVisible();
+      const { dialog } = await openReviewPreview(page, repoId);
+      const consent = dialog.getByRole("checkbox");
+      await consent.check();
+      const send = dialog.getByRole("button", { name: reviewSelectors.consentAndReview });
+      await expect(send).toBeEnabled();
+
+      const resultResponsePromise = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === `/api/v1/repos/${repoId}/review` &&
+          response.request().method() === "POST"
+        );
+      });
+      await send.click();
+      const resultResponse = await resultResponsePromise;
+      expect(resultResponse.status()).toBe(expectedStatus);
+      const alert = dialog.getByRole("alert");
+      await expect(alert).toBeVisible({ timeout: 30_000 });
+      return { dialog };
+    }
+
+    const rateLimited = await captureReviewFailure(
+      rateLimitRepository.id,
+      429,
+    );
+    await expectProviderCalls(1);
+    await expectLatestScenario("review-429");
+    await rateLimited.dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // The backend maps a provider HTTP 500 to provider_unavailable, which the
+    // API reports as HTTP 503.
+    const unavailable = await captureReviewFailure(
+      serverErrorRepository.id,
+      503,
+    );
+    await expectProviderCalls(2);
+    await expectLatestScenario("review-500");
+    await unavailable.dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // The stub delays 7s while the provider timeout is 5s, so the backend
+    // normalizes this to a 504 timeout.
+    const timedOut = await captureReviewFailure(
+      timeoutRepository.id,
+      504,
+    );
+    await expectProviderCalls(3);
+    await expectLatestScenario("review-delay");
+    await timedOut.dialog.getByRole("button", { name: "Cancel" }).click();
+
+    await expectProviderCalls(3);
+  });
+
+  test("returns honest insufficient-evidence for empty review output with no exportable report", async ({
+    page,
+  }) => {
+    await page.goto(`/changes?repo=${failureRepository.id}`);
+    await expect(page.getByText("AI code review", { exact: true })).toBeVisible();
 
     const { dialog } = await openReviewPreview(page, failureRepository.id);
     const result = await confirmReview(page, failureRepository.id, dialog);

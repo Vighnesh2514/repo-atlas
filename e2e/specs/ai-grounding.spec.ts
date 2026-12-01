@@ -1,4 +1,5 @@
 import { test, expect } from "../fixtures/test";
+import { type Response, type Locator } from "@playwright/test";
 import { createTestRepo, type TestRepo } from "../fixtures/test-repo";
 import { e2eEnv } from "../fixtures/env";
 import {
@@ -57,10 +58,15 @@ interface AIAskPayload {
   };
 }
 
+type AssistantSubmitResult = {
+  dialog: Locator;
+  askResponse: Response;
+};
+
 async function submitQuestion(
   page: import("@playwright/test").Page,
   question: string,
-): Promise<import("@playwright/test").Locator> {
+): Promise<AssistantSubmitResult> {
   await expect(
     page.getByText("openai_compatible/e2e-stub", { exact: true }).first(),
   ).toBeVisible();
@@ -74,8 +80,16 @@ async function submitQuestion(
   }
   const send = dialog.getByRole("button", { name: assistantSelectors.consentAndSend });
   await expect(send).toBeEnabled();
+
+  const askResponsePromise: Promise<Response> = page.waitForResponse(
+    (response) => {
+      const url = new URL(response.url());
+      return url.pathname.includes("/ai/ask");
+    },
+  );
   await send.click();
-  return dialog;
+  const askResponse = await askResponsePromise;
+  return { dialog, askResponse };
 }
 
 test.describe.serial("grounded AI assistant with the loopback provider", () => {
@@ -101,11 +115,14 @@ test.describe.serial("grounded AI assistant with the loopback provider", () => {
     await deleteAllRepositories(api);
   });
 
-  test.beforeEach(async () => {
+  test.beforeEach(async ({ api }) => {
     await resetAIStub();
+    // Consent is server-side per repository and outlives a single test, so
+    // revoke it here so every test starts from "No active consent."
+    await api.delete(`/api/v1/repos/${repository.id}/ai/consent`);
   });
 
-  test("answers with validated citations and blocks transmission after consent is revoked", async ({
+  test("answers with validated citations from the add helper and blocks transmission after consent is revoked", async ({
     page,
     api,
   }) => {
@@ -150,11 +167,17 @@ test.describe.serial("grounded AI assistant with the loopback provider", () => {
     await expect(
       dialog.getByText(`openai_compatible/e2e-stub`, { exact: true }),
     ).toBeVisible();
-    const firstEvidence = preview.evidence[0];
-    await expect(dialog.getByText(firstEvidence.path, { exact: true }).first()).toBeVisible();
+
+    // The add-helper evidence must be present in the preview.
+    const addEvidence = preview.evidence.find((item) =>
+      item.snippet.includes("def add") || item.snippet.includes("left + right"),
+    );
+    expect(addEvidence).toBeDefined();
+    expect(addEvidence!.path).toContain("src/helpers.py");
+    await expect(dialog.getByText(addEvidence!.path, { exact: true }).first()).toBeVisible();
     await expect(
       dialog
-        .getByText(`${firstEvidence.start_line}-${firstEvidence.end_line}`, {
+        .getByText(`${addEvidence!.start_line}-${addEvidence!.end_line}`, {
           exact: true,
         })
         .first(),
@@ -191,6 +214,8 @@ test.describe.serial("grounded AI assistant with the loopback provider", () => {
       (item) => item.id === citation.evidence_id,
     );
     expect(matchingEvidence).toBeDefined();
+    // The citation must point at the add helper, not at unrelated evidence.
+    expect(citation.path).toContain("src/helpers.py");
     expect(citation.path).toBe(matchingEvidence!.path);
     expect(citation.start_line).toBe(matchingEvidence!.start_line);
     expect(citation.end_line).toBe(matchingEvidence!.end_line);
@@ -201,6 +226,7 @@ test.describe.serial("grounded AI assistant with the loopback provider", () => {
           claim.evidence_ids.includes(citation.evidence_id),
       ),
     ).toBe(true);
+    expect(answer.answer.direct_answer.toLowerCase()).toContain("add");
 
     await expect(page.getByText(answer.answer.direct_answer, { exact: true })).toBeVisible();
     await expect(page.getByText("Claims", { exact: true })).toBeVisible();
@@ -265,8 +291,9 @@ test.describe.serial("grounded AI assistant with the loopback provider", () => {
     await expectProviderCalls(1);
   });
 
-  test("normalizes provider failures and never fabricates a successful answer", async ({
+  test("treats ambiguous prompt text as assistant via structural detection", async ({
     page,
+    api,
   }) => {
     await page.goto("/assistant");
     const assistantRepo = page.getByLabel("Assistant repository");
@@ -277,43 +304,120 @@ test.describe.serial("grounded AI assistant with the loopback provider", () => {
     await expect(page.getByText("openai_compatible/e2e-stub", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("No active consent", { exact: true })).toBeVisible();
 
-    const rateLimited = await submitQuestion(page, aiQuestion("assistant-429"));
-    await expect(rateLimited.getByRole("alert")).toContainText(/rate limited/i, {
-      timeout: 30_000,
+    // The question body itself quotes a review section header, but the backend
+    // prompt places QUESTION_JSON: first, so structural detection must keep this
+    // an assistant request.
+    const question = aiQuestion(
+      "assistant-ok",
+      'What does add do? The text "REVIEW_SCOPE_JSON:" appears here as a decoy.',
+    );
+    await page.getByLabel(assistantSelectors.question).fill(question);
+    const previewResponsePromise = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === `/api/v1/repos/${repository.id}/ai/preview` &&
+        response.request().method() === "POST"
+      );
     });
+    await page.getByRole("button", { name: assistantSelectors.review, exact: true }).click();
+    const previewResponse = await previewResponsePromise;
+    expect(previewResponse.status()).toBe(200);
+    const preview = (await previewResponse.json()) as AIPreviewPayload;
+
+    const addEvidence = preview.evidence.find((item) =>
+      item.snippet.includes("def add") || item.snippet.includes("left + right"),
+    );
+    expect(addEvidence).toBeDefined();
+    expect(preview.blocking_reasons).toContain("ai_consent_required");
+    expect(preview.blocking_reasons).not.toContain("insufficient_evidence");
+
+    const dialog = page.getByRole("dialog", { name: assistantSelectors.dialogName });
+    await expect(dialog).toBeVisible();
+    const consent = dialog.getByRole("checkbox");
+    await consent.check();
+    const send = dialog.getByRole("button", { name: assistantSelectors.consentAndSend });
+    await expect(send).toBeEnabled();
+
+    const askResponsePromise = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === `/api/v1/repos/${repository.id}/ai/ask` &&
+        response.request().method() === "POST"
+      );
+    });
+    await send.click();
+    const askResponse = await askResponsePromise;
+    expect(askResponse.status()).toBe(200);
+    const answer = (await askResponse.json()) as AIAskPayload;
+    expect(answer.status).toBe("answered");
+    expect(answer.citations.length).toBeGreaterThan(0);
+    await expectProviderCalls(1);
+    await expectLatestScenario("assistant-ok");
+  });
+
+  test("captures real API statuses for provider failures and never fabricates a successful answer", async ({
+    page,
+    api,
+  }) => {
+    await page.goto("/assistant");
+    const assistantRepo = page.getByLabel("Assistant repository");
+    await expect(assistantRepo).toBeVisible();
+    if ((await assistantRepo.inputValue()) !== String(repository.id)) {
+      await assistantRepo.selectOption(String(repository.id));
+    }
+    await expect(page.getByText("openai_compatible/e2e-stub", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("No active consent", { exact: true })).toBeVisible();
+
+    async function captureFailure(marker: string, expectedStatus: number) {
+      const { dialog, askResponse } = await submitQuestion(
+        page,
+        aiQuestion(marker),
+      );
+      expect(askResponse.status()).toBe(expectedStatus);
+      const alert = dialog.getByRole("alert");
+      await expect(alert).toBeVisible({ timeout: 30_000 });
+      return { dialog };
+    }
+
+    const rateLimited = await captureFailure("assistant-429", 429);
     await expectProviderCalls(1);
     await expectLatestScenario("assistant-429");
-    await rateLimited.getByRole("button", { name: "Cancel" }).click();
+    await rateLimited.dialog.getByRole("button", { name: "Cancel" }).click();
 
-    const unavailable = await submitQuestion(page, aiQuestion("assistant-500"));
-    await expect(unavailable.getByRole("alert")).toContainText(/unavailable/i, {
-      timeout: 30_000,
-    });
+    // The backend maps a provider HTTP 500 to provider_unavailable, which the
+    // API reports as HTTP 503.
+    const unavailable = await captureFailure("assistant-500", 503);
     await expectProviderCalls(2);
     await expectLatestScenario("assistant-500");
-    await unavailable.getByRole("button", { name: "Cancel" }).click();
+    await unavailable.dialog.getByRole("button", { name: "Cancel" }).click();
 
-    const timedOut = await submitQuestion(page, aiQuestion("assistant-delay"));
-    await expect(timedOut.getByRole("alert")).toContainText(/timed out/i, {
-      timeout: 30_000,
-    });
+    // The stub delays 7s while the provider timeout is 5s, so the backend
+    // normalizes this to a 504 timeout.
+    const timedOut = await captureFailure("assistant-delay", 504);
     await expectProviderCalls(3);
     await expectLatestScenario("assistant-delay");
-    await timedOut.getByRole("button", { name: "Cancel" }).click();
+    await timedOut.dialog.getByRole("button", { name: "Cancel" }).click();
 
-    await submitQuestion(page, aiQuestion("assistant-malformed"));
-    await expect(page.getByText("Insufficient evidence", { exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.getByText(assistantSelectors.insufficient)).toBeVisible();
+    const { dialog: malformedDialog, askResponse: malformedResponse } = await submitQuestion(
+      page,
+      aiQuestion("assistant-malformed"),
+    );
+    expect(malformedResponse.status()).toBe(200);
+    const malformedBody = (await malformedResponse.json()) as AIAskPayload;
+    expect(malformedBody.status).toBe("insufficient_evidence");
+    expect(malformedBody.citations).toHaveLength(0);
     await expectProviderCalls(4);
     await expectLatestScenario("assistant-malformed");
     await page.getByRole("button", { name: "Clear" }).click();
 
-    await submitQuestion(page, aiQuestion("assistant-insufficient"));
-    await expect(page.getByText("Insufficient evidence", { exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
+    const { dialog: insufficientDialog, askResponse: insufficientResponse } = await submitQuestion(
+      page,
+      aiQuestion("assistant-insufficient"),
+    );
+    expect(insufficientResponse.status()).toBe(200);
+    const insufficientBody = (await insufficientResponse.json()) as AIAskPayload;
+    expect(insufficientBody.status).toBe("insufficient_evidence");
+    expect(insufficientBody.citations).toHaveLength(0);
     await expectProviderCalls(5);
     await expectLatestScenario("assistant-insufficient");
   });
