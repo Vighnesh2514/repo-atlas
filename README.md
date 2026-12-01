@@ -102,15 +102,18 @@ Copy-Item apps\web\.env.example apps\web\.env.local
 | `REPO_ATLAS_AI_MODEL` | `apps/api/.env` | — | Provider model id |
 | `REPO_ATLAS_AI_BASE_URL` | `apps/api/.env` | — | Provider endpoint (not returned by APIs) |
 | `REPO_ATLAS_AI_API_KEY` | `apps/api/.env` | — | Environment-only key; never stored/returned/logged |
+| `REPO_ATLAS_ALLOWED_ORIGINS` | API process environment | local frontend origins | Exact comma-separated origins allowed for browser mutations; default ports are 3000 |
 
 ## Run
 
-Both services bind to loopback only.
+The supported launch commands bind both services to loopback only. The API has no authentication;
+do not expose it to a LAN or public network. FastAPI middleware cannot prevent a direct Uvicorn
+invocation from overriding its socket host.
 
 ```powershell
 # Terminal 1 — API on http://127.0.0.1:8000
 .\.venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload --port 8000 --app-dir apps\api
+uvicorn app.main:app --host 127.0.0.1 --reload --port 8000 --app-dir apps\api
 
 # Terminal 2 — web on http://127.0.0.1:3000
 npm run dev
@@ -121,6 +124,11 @@ Or start both from one script (Ctrl+C stops both):
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1
 ```
+
+If you run the frontend on a different port, set `REPO_ATLAS_ALLOWED_ORIGINS` for the API to its
+exact origin (for example, `http://127.0.0.1:3001`). The E2E launcher configures its temporary
+frontend origin automatically. This origin check is not authentication; local processes can still
+call the unauthenticated API.
 
 Open <http://127.0.0.1:3000>, go to **Repositories**, import a folder, then open it. The **Symbols**
 tab in the explorer shows the current file's outline and searches symbols across the repository;
@@ -247,7 +255,8 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 
 ```powershell
 # Backend
-cd apps\api; python -m pytest
+cd apps\api
+..\..\.venv\Scripts\python.exe -m pytest
 
 # Frontend
 npm test
@@ -258,6 +267,7 @@ npm run build
 # Browser E2E (first run: install Chromium only)
 npm run test:e2e:install
 npm run test:e2e
+npm run test:e2e:ai
 ```
 
 ### Browser end-to-end tests (Playwright)
@@ -288,10 +298,10 @@ Use `npm run typecheck:e2e` for the E2E TypeScript project. `npm test` remains u
 `npm run test:e2e:signal` runs the startup-cancellation regression for API and web startup.
 
 AI is deliberately forced to `REPO_ATLAS_AI_PROVIDER=mock` with an empty base URL and API key.
-The mock provider runs in-process, never opens a socket, and has no external-provider fallback.
-Its default reply is malformed structured output, so the browser suite verifies the
-consent/preview flow and the safe `insufficient_evidence` result. It does **not** validate findings
-or exported reports; those are covered by backend tests.
+The standard `npm run test:e2e` suite verifies consent/preview behavior and the safe
+`insufficient_evidence` result without external provider access. `npm run test:e2e:ai` additionally
+starts the token-gated loopback AI stub and exercises assistant grounding, review findings, exports,
+provider failures, timeouts and the stub request lifecycle. Neither suite calls an external provider.
 
 Safety and isolation: the data directory is validated to be inside the temporary E2E root, the
 real `data/` directory is never used, and servers are never reused. Git fixture commands strip

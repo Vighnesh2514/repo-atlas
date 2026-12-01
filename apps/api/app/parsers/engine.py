@@ -21,11 +21,15 @@ def parse_source(language: str, source: bytes) -> ParseResult:
     try:
         return adapter.parse(source)
     except Exception as exc:  # pragma: no cover - defensive; adapters are pure
-        logger.exception(
+        logger.error(
             "parser_failed",
-            extra={"event": "parser_failed", "language": language, "error": str(exc)},
+            extra={
+                "event": "parser_failed",
+                "language": language,
+                "error_type": type(exc).__name__,
+            },
         )
         return ParseResult(
             language=language,
-            error=f"Parser error: {type(exc).__name__}: {exc}",
+            error=f"Parser error: {type(exc).__name__}.",
         )

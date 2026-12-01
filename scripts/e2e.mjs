@@ -248,6 +248,7 @@ function buildEnvironment({
     ...sanitizeChildEnvironment(),
     // Backend contract. Explicit values win over apps/api/.env (dotenv override=False).
     REPO_ATLAS_ENV: "test",
+    REPO_ATLAS_ALLOWED_ORIGINS: `http://127.0.0.1:${webPort}`,
     REPO_ATLAS_LOG_LEVEL: "WARNING",
     REPO_ATLAS_LOG_JSON: "false",
     REPO_ATLAS_DATA_DIR: dataDir,

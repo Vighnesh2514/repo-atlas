@@ -2,10 +2,12 @@
 
 Run locally::
 
-    uvicorn app.main:app --reload --port 8000 --app-dir apps/api
+    uvicorn app.main:app --host 127.0.0.1 --reload --port 8000 --app-dir apps/api
 
-The app is intentionally bound to the loopback interface by the start command;
-nothing in this module listens on a public interface.
+The application object does not open sockets or control its bind address.
+Supported launch commands must pass ``--host 127.0.0.1``; direct Uvicorn users
+can override that at the process level, so do not expose this unauthenticated
+single-user API to a LAN or public network.
 """
 
 from __future__ import annotations
@@ -15,12 +17,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing
 
 from fastapi import FastAPI
-
 from app.api.error_handlers import register_exception_handlers
 from app.api.router import api_router
 from app.core.config import API_V1_PREFIX, Settings, get_settings
 from app.core.logging import configure_logging
-from app.core.middleware import RequestContextMiddleware
+from app.core.middleware import (
+    OriginValidationMiddleware,
+    RequestBodyLimitMiddleware,
+    RequestContextMiddleware,
+    StrictTrustedHostMiddleware,
+)
 from app.db.connection import apply_migrations, connect
 from app.indexer.service import reconcile_interrupted_scans
 
@@ -65,6 +71,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
 
+    allowed_hosts = ["127.0.0.1", "localhost", "[::1]"]
+    if resolved.environment.lower() == "test":
+        allowed_hosts.append("testserver")
+
+    # Middleware is registered inner-to-outer: request context applies headers
+    # and metadata logging even to security rejections.
+    app.add_middleware(RequestBodyLimitMiddleware)
+    app.add_middleware(StrictTrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    app.add_middleware(OriginValidationMiddleware)
     app.add_middleware(RequestContextMiddleware)
     register_exception_handlers(app)
     app.include_router(api_router, prefix=API_V1_PREFIX)

@@ -131,7 +131,7 @@ Terminal 1:
 ```powershell
 cd C:\dev\repo-atlas
 .\.venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload --port 8000 --app-dir apps\api
+uvicorn app.main:app --host 127.0.0.1 --reload --port 8000 --app-dir apps\api
 ```
 
 Terminal 2:

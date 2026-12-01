@@ -4,8 +4,9 @@ Every failure leaves the process as::
 
     {"error": {"code": "...", "message": "...", "details": {...}}}
 
-Unexpected exceptions are logged with a traceback but answered with a generic
-message, so neither internals nor filesystem paths reach the client.
+Unexpected exceptions are logged by type without their messages or tracebacks,
+and answered with a generic message, so request and provider data stay out of
+application logs and client responses.
 """
 
 from __future__ import annotations
@@ -20,6 +21,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.errors import AppError
 
 logger = logging.getLogger(__name__)
+
+_ERROR_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+_API_ERROR_CSP = (
+    "default-src 'none'; object-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
+)
 
 
 def _envelope(
@@ -82,11 +93,24 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception(
+        # Exception strings and tracebacks can carry request/provider data.
+        # Keep only a safe type and correlation context in production logs.
+        logger.error(
             "unhandled_error",
-            extra={"event": "unhandled_error", "path": request.url.path},
+            extra={
+                "event": "unhandled_error",
+                "path": request.url.path,
+                "error_type": type(exc).__name__,
+            },
         )
+        headers = dict(_ERROR_SECURITY_HEADERS)
+        if request.url.path.startswith("/api/v1/"):
+            headers["Content-Security-Policy"] = _API_ERROR_CSP
+        request_id = getattr(request.state, "request_id", None)
+        if request_id:
+            headers["X-Request-ID"] = request_id
         return JSONResponse(
             status_code=500,
             content=_envelope("internal_error", "Internal server error."),
+            headers=headers,
         )

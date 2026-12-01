@@ -67,6 +67,24 @@ class TextFormatter(logging.Formatter):
         return f"{base} {suffix}"
 
 
+class SanitizedServerExceptionFilter(logging.Filter):
+    """Sanitize only Uvicorn's uncaught ASGI request-exception event."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            record.name == "uvicorn.error"
+            and record.getMessage() == "Exception in ASGI application\n"
+            and record.exc_info
+        ):
+            error_type = type(record.exc_info[1]).__name__
+            record.msg = "asgi_exception_sanitized"
+            record.args = ()
+            record.exc_info = None
+            record.exc_text = None
+            record.error_type = error_type
+        return True
+
+
 def configure_logging(settings: Settings) -> None:
     """Install a single root handler and route uvicorn through it."""
     level = getattr(logging, settings.log_level, logging.INFO)
@@ -82,6 +100,19 @@ def configure_logging(settings: Settings) -> None:
         logger = logging.getLogger(name)
         logger.handlers.clear()
         logger.propagate = True
+    # Uvicorn's protocol layer logs uncaught request exceptions using this
+    # exact event. Keep unrelated server/framework exception diagnostics intact.
+    server_error_filter = SanitizedServerExceptionFilter()
+    server_logger = logging.getLogger("uvicorn.error")
+    server_logger.filters = [
+        existing for existing in server_logger.filters
+        if not isinstance(existing, SanitizedServerExceptionFilter)
+    ]
+    server_logger.addFilter(server_error_filter)
+    # RequestContextMiddleware records safe metadata without query strings.
+    # Uvicorn's access logger includes the raw URL/query, so disable it to avoid
+    # accidentally persisting search terms or other sensitive query values.
+    logging.getLogger("uvicorn.access").disabled = True
 
     # Third-party HTTP chatter is noisy at DEBUG and never useful at INFO.
     logging.getLogger("httpx").setLevel(logging.WARNING)

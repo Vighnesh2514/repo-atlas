@@ -92,10 +92,15 @@ def start_scan(repo_id: int, settings: Settings) -> int:
 def _worker(repo_id: int, run_id: int, settings: Settings) -> None:
     try:
         _run_scan(repo_id, run_id, settings)
-    except Exception:  # pragma: no cover - exercised through failure paths
-        logger.exception(
+    except Exception as exc:  # pragma: no cover - exercised through failure paths
+        logger.error(
             "scan_failed",
-            extra={"event": "scan_failed", "repo_id": repo_id, "run_id": run_id},
+            extra={
+                "event": "scan_failed",
+                "repo_id": repo_id,
+                "run_id": run_id,
+                "error_type": type(exc).__name__,
+            },
         )
     finally:
         with _lock:
@@ -415,10 +420,15 @@ def _cleanup_failed_scan(
             (str(exc)[:500], run_id),
         )
         connection.commit()
-    except Exception:  # pragma: no cover - best-effort cleanup
-        logger.exception(
+    except Exception as exc:  # pragma: no cover - best-effort cleanup
+        logger.error(
             "scan_cleanup_failed",
-            extra={"event": "scan_cleanup_failed", "repo_id": repo_id, "run_id": run_id},
+            extra={
+                "event": "scan_cleanup_failed",
+                "repo_id": repo_id,
+                "run_id": run_id,
+                "error_type": type(exc).__name__,
+            },
         )
 
 

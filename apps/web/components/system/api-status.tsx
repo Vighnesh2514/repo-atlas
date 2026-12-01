@@ -150,7 +150,7 @@ export function ApiStatusCard() {
             <div>
               <p className="text-[11px] text-ink-faint">Start the API from the repository root:</p>
               <code className="mt-1.5 block overflow-x-auto rounded-md border border-line bg-canvas px-2.5 py-2 font-mono text-[11px] text-ink-muted">
-                uvicorn app.main:app --port 8000 --app-dir apps/api
+                uvicorn app.main:app --host 127.0.0.1 --port 8000 --app-dir apps/api
               </code>
             </div>
             <Button variant="secondary" size="sm" onClick={() => void refresh()}>

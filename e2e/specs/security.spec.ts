@@ -11,6 +11,29 @@ import {
 } from "../support/api";
 
 test.describe("security and isolation", () => {
+  test("sets browser security headers and keeps the same-origin API workflow", async ({ page }) => {
+    const pageResponse = await page.goto("/");
+    expect(pageResponse).not.toBeNull();
+    const pageHeaders = pageResponse!.headers();
+    expect(pageHeaders["content-security-policy"]).toContain("default-src 'self'");
+    expect(pageHeaders["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(pageHeaders["x-content-type-options"]).toBe("nosniff");
+    expect(pageHeaders["x-frame-options"]).toBe("DENY");
+    expect(pageHeaders["referrer-policy"]).toBe("no-referrer");
+
+    const apiResult = await page.evaluate(async () => {
+      const response = await fetch("/api/v1/health");
+      return {
+        status: response.status,
+        contentSecurityPolicy: response.headers.get("content-security-policy"),
+        contentTypeOptions: response.headers.get("x-content-type-options"),
+      };
+    });
+    expect(apiResult.status).toBe(200);
+    expect(apiResult.contentSecurityPolicy).toContain("frame-ancestors 'none'");
+    expect(apiResult.contentTypeOptions).toBe("nosniff");
+  });
+
   test("rejects path traversal and absolute read paths", async ({ api, repoFactory }) => {
     const { repository } = await repoFactory.create();
 

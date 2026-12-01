@@ -91,15 +91,16 @@ def run_intelligence(
                     max_bytes=limit,
                 )
                 connection.execute("RELEASE file_parse")
-            except Exception:
+            except Exception as exc:
                 connection.execute("ROLLBACK TO file_parse")
                 connection.execute("RELEASE file_parse")
-                logger.exception(
+                logger.error(
                     "file_parse_failed",
                     extra={
                         "event": "file_parse_failed",
                         "repo_id": repo_id,
                         "path": row["rel_path"],
+                        "error_type": type(exc).__name__,
                     },
                 )
                 _mark_file(

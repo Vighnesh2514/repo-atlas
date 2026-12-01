@@ -142,7 +142,7 @@ export function SettingsView() {
               <p className="text-[11px] leading-5 text-danger">{health.state.message}</p>
               <p className="text-[10px] leading-4 text-ink-faint">
                 Start the API from the repository root with{" "}
-                <code className="font-mono">uvicorn app.main:app --port 8000 --app-dir apps/api</code>.
+                <code className="font-mono">uvicorn app.main:app --host 127.0.0.1 --port 8000 --app-dir apps/api</code>.
               </p>
               <Button variant="secondary" size="sm" onClick={() => void health.refresh()}>
                 <Icon name="refresh" className="size-3.5" />
