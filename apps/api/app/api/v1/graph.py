@@ -22,6 +22,7 @@ from app.analysis.graph import (
     statistics_payload,
 )
 from app.analysis.graph_cache import get_repository_graph
+from app.services.repos import ensure_current_generation
 from app.core.config import Settings
 from app.db.session import get_db
 
@@ -355,8 +356,10 @@ def search_graph_nodes(
 def get_graph_node(
     repo_id: int,
     file_id: int,
+    generation: int | None = Query(default=None, ge=0),
     connection: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, object]:
+    ensure_current_generation(connection, repo_id, generation)
     view = get_repository_graph(connection, repo_id)
     return node_details(view, file_id)
 
@@ -370,12 +373,14 @@ def get_graph_neighborhood(
     repo_id: int,
     request: Request,
     file_id: int = Query(ge=1),
+    generation: int | None = Query(default=None, ge=0),
     depth: int = Query(default=1, ge=1, le=5),
     direction: Literal["both", "inbound", "outbound"] = Query(default="both"),
     max_nodes: int | None = Query(default=None, ge=1, le=_MAX_NEIGHBORHOOD_NODES),
     max_edges: int | None = Query(default=None, ge=1, le=_MAX_NEIGHBORHOOD_EDGES),
     connection: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, object]:
+    ensure_current_generation(connection, repo_id, generation)
     view = get_repository_graph(connection, repo_id)
     limits = _limits(request.app.state.settings, max_nodes, max_edges, neighborhood=True)
     return neighborhood_payload(

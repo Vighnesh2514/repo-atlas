@@ -12,7 +12,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from app.db.session import get_db
+from app.db.session import get_db, get_snapshot_db
 from app.services import context as context_service
 
 router = APIRouter(prefix="/repos", tags=["context"])
@@ -171,7 +171,7 @@ def prepare_context(
     repo_id: int,
     payload: ContextRequest,
     request: Request,
-    connection: sqlite3.Connection = Depends(get_db),
+    connection: sqlite3.Connection = Depends(get_snapshot_db),
 ) -> dict[str, object]:
     budget = (
         context_service.ContextBudget(**payload.context_budget.model_dump())

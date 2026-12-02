@@ -1,10 +1,19 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ImportForm } from "@/components/repositories/import-form";
 import { RepositoriesView } from "@/components/repositories/repositories-view";
+import { isStaleRun, type ScanRun } from "@/lib/api/repos";
 import { installFetch, jsonResponse, repositoryFixture } from "./mock-api";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
 
 function scanRoute(status: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -171,6 +180,325 @@ describe("RepositoriesView", () => {
 
     await waitFor(() => expect(deleteCalls).toHaveLength(1));
     expect(deleteCalls[0]).toContain("/api/v1/repos/1");
+  });
+});
+
+describe("RepositoriesView cancellation", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function repoStatusRoute() {
+    return (url: string, init?: RequestInit) =>
+      url.endsWith("/api/v1/repos") && !init?.method
+        ? jsonResponse({
+            repositories: [
+              repositoryFixture({ status: "new", file_count: 0, last_indexed_at: null }),
+            ],
+            total: 1,
+          })
+        : undefined;
+  }
+
+  it("cancels the exact run id and shows the cancelling state", async () => {
+    const cancelBodies: string[] = [];
+    const cancelUrls: string[] = [];
+    let polls = 0;
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/scan/cancel") && init?.method === "POST") {
+          cancelUrls.push(url);
+          cancelBodies.push(String(init.body));
+          return jsonResponse({ status: "cancelling", repo_id: 1, run_id: 42 }, 202);
+        }
+        if (url.endsWith("/index")) {
+          polls += 1;
+          return jsonResponse({
+            run: scanRoute(polls >= 3 ? "cancelled" : "running", { id: 42 }),
+          });
+        }
+        return repoStatusRoute()(url, init);
+      },
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+
+    const cancelButton = await screen.findByRole("button", { name: /cancel scan/i });
+    await userEvent.click(cancelButton);
+
+    expect(await screen.findByRole("button", { name: /cancelling/i })).toBeDisabled();
+    expect(cancelUrls[0]).toContain("/api/v1/repos/1/scan/cancel");
+    expect(JSON.parse(cancelBodies[0] ?? "{}")).toEqual({ run_id: 42 });
+
+    expect(
+      await screen.findByText(/scan cancelled/i, {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cancel scan/i })).not.toBeInTheDocument();
+  });
+
+  it("ignores repeated cancellation clicks", async () => {
+    const cancelCalls: string[] = [];
+    const cancelResponse = deferred<Response>();
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/scan/cancel") && init?.method === "POST") {
+          cancelCalls.push(url);
+          return cancelResponse.promise;
+        }
+        if (url.endsWith("/index")) {
+          return jsonResponse({ run: scanRoute("running", { id: 42 }) });
+        }
+        return repoStatusRoute()(url, init);
+      },
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+    const button = await screen.findByRole("button", { name: /cancel scan/i });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(cancelCalls).toHaveLength(1));
+    cancelResponse.resolve(
+      jsonResponse({ status: "cancelling", repo_id: 1, run_id: 42 }, 202),
+    );
+  });
+
+  it.each(["cancelled", "completed", "failed"] as const)(
+    "stops polling after a %s terminal state",
+    async (status) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let polls = 0;
+      installFetch([
+        (url, init) => {
+          if (url.endsWith("/index") && init?.method === "POST") {
+            return jsonResponse({ run_id: 42, status: "queued" }, 202);
+          }
+          if (url.endsWith("/index")) {
+            polls += 1;
+            return jsonResponse({
+              run: scanRoute(polls >= 2 ? status : "running", {
+                id: 42,
+                error_message: status === "failed" ? "Scan failed safely." : null,
+              }),
+            });
+          }
+          return repoStatusRoute()(url, init);
+        },
+      ]);
+
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(<RepositoriesView />);
+      await user.click(await screen.findByRole("button", { name: /^scan$/i }));
+      await vi.advanceTimersByTimeAsync(2500);
+
+      const settled = polls;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(polls).toBe(settled);
+    },
+  );
+
+  it("keeps polling after a too-late response and shows the real outcome", async () => {
+    let polls = 0;
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/scan/cancel") && init?.method === "POST") {
+          return jsonResponse(
+            {
+              error: {
+                code: "scan_cancellation_too_late",
+                message: "Publication has started; the scan will finish atomically.",
+              },
+            },
+            409,
+          );
+        }
+        if (url.endsWith("/index")) {
+          polls += 1;
+          return jsonResponse({
+            run: scanRoute(polls >= 3 ? "completed" : "running", { id: 42 }),
+          });
+        }
+        return repoStatusRoute()(url, init);
+      },
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /cancel scan/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/can no longer be cancelled/i);
+    await waitFor(
+      () => expect(screen.queryByRole("button", { name: /cancel scan/i })).not.toBeInTheDocument(),
+      { timeout: 5000 },
+    );
+    expect(screen.queryByText(/scan cancelled/i)).not.toBeInTheDocument();
+  });
+
+  it("refreshes scan state after a stale run response", async () => {
+    let statusCalls = 0;
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/scan/cancel") && init?.method === "POST") {
+          return jsonResponse(
+            { error: { code: "stale_scan_run", message: "That scan is no longer active." } },
+            409,
+          );
+        }
+        if (url.endsWith("/index")) {
+          statusCalls += 1;
+          return jsonResponse({ run: scanRoute("running", { id: 42 }) });
+        }
+        return repoStatusRoute()(url, init);
+      },
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /cancel scan/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/no longer current/i);
+    await waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(3));
+    expect(await screen.findByRole("button", { name: /cancel scan/i })).toBeEnabled();
+  });
+
+  it("refreshes state when there is no active scan", async () => {
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/scan/cancel") && init?.method === "POST") {
+          return jsonResponse(
+            { error: { code: "no_active_scan", message: "No active scan to cancel." } },
+            409,
+          );
+        }
+        if (url.endsWith("/index")) {
+          return jsonResponse({ run: scanRoute("running", { id: 42 }) });
+        }
+        return repoStatusRoute()(url, init);
+      },
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /cancel scan/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/no active scan/i);
+    expect(await screen.findByRole("button", { name: /cancel scan/i })).toBeEnabled();
+  });
+
+  it("does not mark the scan cancelled when the cancellation request fails", async () => {
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/scan/cancel") && init?.method === "POST") {
+          return Promise.reject(new TypeError("network down"));
+        }
+        if (url.endsWith("/index")) {
+          return jsonResponse({ run: scanRoute("running", { id: 42 }) });
+        }
+        return repoStatusRoute()(url, init);
+      },
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /cancel scan/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/network request failed/i);
+    expect(screen.queryByText(/scan cancelled/i)).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /cancel scan/i })).toBeEnabled();
+  });
+
+  it("ignores a delayed cancellation response after a newer run starts", async () => {
+    const cancelResponse = deferred<Response>();
+    let polls = 0;
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/scan/cancel") && init?.method === "POST") {
+          return cancelResponse.promise;
+        }
+        if (url.endsWith("/index")) {
+          polls += 1;
+          return jsonResponse({ run: scanRoute("running", { id: polls >= 2 ? 43 : 42 }) });
+        }
+        return repoStatusRoute()(url, init);
+      },
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /cancel scan/i }));
+
+    await waitFor(() => expect(polls).toBeGreaterThanOrEqual(2));
+    cancelResponse.resolve(
+      jsonResponse({ status: "cancelling", repo_id: 1, run_id: 42 }, 202),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /cancelling/i })).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByRole("button", { name: /cancel scan/i })).toBeEnabled();
+  });
+
+  it("stops polling after unmount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let polls = 0;
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/index")) {
+          polls += 1;
+          return jsonResponse({ run: scanRoute("running", { id: 42 }) });
+        }
+        return repoStatusRoute()(url, init);
+      },
+    ]);
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(<RepositoriesView />);
+    await user.click(await screen.findByRole("button", { name: /^scan$/i }));
+    await vi.advanceTimersByTimeAsync(900);
+    expect(polls).toBeGreaterThanOrEqual(1);
+
+    view.unmount();
+    const settled = polls;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(polls).toBe(settled);
+  });
+
+  it("treats a smaller run id as stale", () => {
+    const older = scanRoute("completed", { id: 41 }) as unknown as ScanRun;
+    const current = scanRoute("running", { id: 42 }) as unknown as ScanRun;
+
+    expect(isStaleRun(42, older)).toBe(true);
+    expect(isStaleRun(42, current)).toBe(false);
+    expect(isStaleRun(undefined, older)).toBe(false);
+    expect(isStaleRun(42, null)).toBe(false);
   });
 });
 

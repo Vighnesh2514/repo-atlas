@@ -272,7 +272,13 @@ function parseMeta(value: unknown): ImpactMeta {
 export async function fetchImpact(
   repoId: number,
   path: string,
-  options: { symbolId?: number | null; depth?: number; maxNodes?: number; maxEdges?: number } = {},
+  options: {
+    symbolId?: number | null;
+    generation?: number | null;
+    depth?: number;
+    maxNodes?: number;
+    maxEdges?: number;
+  } = {},
 ): Promise<ImpactReport> {
   const params = new URLSearchParams({
     path,
@@ -282,6 +288,9 @@ export async function fetchImpact(
   });
   if (options.symbolId !== undefined && options.symbolId !== null) {
     params.set("symbol_id", String(options.symbolId));
+  }
+  if (options.generation !== undefined && options.generation !== null) {
+    params.set("generation", String(options.generation));
   }
 
   const payload = asRecord(

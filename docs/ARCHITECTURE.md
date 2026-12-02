@@ -114,23 +114,30 @@ scan ──▶ filter ──▶ classify ──▶ persist structure ──▶ p
 | **scan** | Iterative `os.scandir` walk. Symlinks and Windows junctions are **never** followed; unreadable directories/folders are counted and skipped. Collects path, size, mtime, extension. |
 | **filter** | Deny-lists build/vendor/secret directories; excludes secret and generated filenames; rejects known-binary extensions. Text files are streamed in batches; unknown extensions get an 8 KiB NUL/control-byte sniff. |
 | **classify** | Assign a language (`javascript`, `typescript`, `tsx`, `python`). Oversized files are stored as metadata with `skip_reason='too_large'` so they remain visible in the tree but cannot be read. |
-| **persist structure** | Batched inserts (200 rows) on one connection; progress written to `index_runs`; aggregate counts refreshed at the end. |
+| **persist structure** | Discovery and SHA-256 hashing run in the scan thread; unchanged rows are untouched. New and modified files plus the complete directory set are written to the per-scan staging database, not the published one. |
 | **parse** | `tree_sitter_language_pack.get_parser(lang)` → AST through a per-language adapter. Syntax errors produce a partial result; a parser exception marks only that file failed. |
 | **extract** | Adapters emit `ParsedSymbol` and `ParsedImport` values with 1-based spans, parameters, visibility and parent indexes. |
 | **resolve** | Module specifiers → repository-relative paths with status `resolved`/`unresolved`/`external`/`ambiguous`, confidence and a reason. |
-| **persist intelligence** | Parent-first symbol inserts, one edge per imported symbol, per-file `SAVEPOINT` isolation, 200-file keyset pages. |
+| **persist intelligence** | Only staged (new and modified) files are parsed; symbols, chunks and path-based import edges are written to staging. When the file set or resolver config changes, unchanged importers' edges are replayed from stored declarations without re-reading source. |
+| **publish** | One `BEGIN IMMEDIATE` transaction applies deletes, in-place updates (ids preserved), new rows, symbols, chunks, edges and directories, then recomputes aggregates, marks the run completed and increments `index_generation`. Publication is never interrupted by cancellation. |
 | **index chunks** | For every parsed source file, 12-line windows (3-line overlap, 4,000-char cap) are written to `code_chunks`; FTS5 triggers update `code_chunks_fts`. Files whose content matches a credential pattern are skipped. The full-file SHA-256 is stored in the pre-existing `files.content_hash` column. |
 | **snapshot** | Phase 4: build the in-memory NetworkX graph for the repo on demand from `files` + resolved `edges`, cache it by index generation, and serialise bounded filtered views. |
 
-**Current rescan rule:** Phase 3 still performs a full structural rescan and full re-parse. Deleting
-file rows cascades symbols and edges, so a rebuild cannot duplicate them. Hash-based incremental
-parsing remains future work; `files.content_hash` is present but unpopulated.
+**Incremental rescan rule:** scans are incremental. `files.content_hash` is the SHA-256 of the raw
+bytes for every readable discovered file. Unchanged files are not parsed and keep their rows;
+modified files keep their ids and are re-parsed; deleted files are removed during publication;
+renames are delete + new; unreadable files and truncated trees are never treated as deleted. New
+rows and derived data are built in a per-scan staging database and published atomically (see
+`docs/DATABASE.md` section 6).
 
 **Concurrency:** one background thread per repository, guarded by a module-level registry so a second
 scan returns `409 scan_in_progress`. Progress is persisted to `index_runs` and polled by the UI.
 Tree-sitter parser objects are cached **per thread** because they are not thread-safe. SQLite writes
 are serialised by one connection per scan. **No background job system** (ADR-8).
-On startup, orphaned `queued`/`running` runs are marked failed so the UI cannot get stuck (ADR-13).
+On startup, orphaned `queued`/`running` runs are marked failed so the UI cannot get stuck (ADR-13),
+repositories with a snapshot return to `ready`, and leftover per-scan staging databases are swept.
+A scan can be cancelled cooperatively by run id (`POST /repos/{id}/scan/cancel`); cancellation is
+rejected once publication has begun, and publication is never interrupted.
 
 ### 2.4 Code intelligence engine (Phase 3)
 
@@ -603,8 +610,8 @@ lines; old indexes without hashes are reported stale until a rescan.
 | --- | --- | --- |
 | Directory listing (1 dir) | < 50 ms | `scandir`, no recursive walk |
 | File open (≤ 1 MB) | < 100 ms | single capped read, no re-parse on the request path |
-| Index 2,000 files | < 60 s | streaming walk, 200-row batches, one writer |
-| Incremental re-index (no changes) | < 5 s | Phase 3 target; Phase 2 always rescans |
+| Index 2,000 files | < 60 s | streaming walk, staged writes, atomic publication |
+| Incremental re-index (no changes) | measured (see 5.1) | hash-only walk; no parsing or publication of unchanged rows |
 | Graph payload (1,000 nodes) | < 1 MB | compact arrays, server-side filter, no per-node metadata |
 | Impact query (3 hops) | < 100 ms | recursive CTE with `depth` guard and indexes |
 
@@ -614,8 +621,8 @@ are streamed and no repository tree is held in memory.
 
 Measured in Phase 3: this repository (156 stored files, 123 parsed Python/TS/TSX files) produced
 1,165 symbols and 668 import declarations in **529 ms** end to end; the API process settled at ~37 MB
-working set. Parsing is CPU-bound but fast enough that a full re-parse per scan is acceptable at this
-scale.
+working set. Parsing is CPU-bound; because only new and modified files are parsed, that cost scales with the
+change rather than the repository size.
 
 Measured in Phase 4 (170 files, 275 resolved file pairs, 405 resolved import declarations): first
 graph build ~0.45–1.7 s depending on load; cached overview **22–36 ms** (236 KB payload); neighborhood
@@ -632,6 +639,49 @@ with full-file hashing **2.7–5.1 s**; symbol context **204 ms** (12 items, 5,3
 **103 ms** (11 items, 5,404 chars); an eight-item natural-language context took **179 ms** after
 per-term recall expansion and stopword filtering. Context reads at most 60 candidate files of 1 MiB,
 hashes each once and never loads the repository.
+
+### 5.1 Phase 9.3 incremental indexing benchmarks
+
+The reproducible harness is `apps/api/benchmarks/incremental_indexing.py`. Run it from `apps/api`:
+
+```
+..\..\.venv\Scripts\python.exe -m benchmarks.incremental_indexing --size small --repetitions 3
+..\..\.venv\Scripts\python.exe -m benchmarks.incremental_indexing --size large --repetitions 3
+..\..\.venv\Scripts\python.exe -m benchmarks.incremental_indexing --size both --repetitions 2 --output <dir>
+```
+
+Fixtures are generated deterministically (small: 177 files, 165 parseable; large: 2,135 files,
+2,103 parseable, 1,600 Python modules plus TypeScript modules and a tsconfig alias fixture). Each
+repetition uses a fresh temporary repository, isolated `atlas.db`, and isolated staging directory.
+Fixture generation and app startup are excluded from timings, and every fixture file is read once
+before timing to remove first-touch file-cache/antivirus cost. Wall time runs from `POST /scan` to
+the terminal status; server time is the scanner's own `total_ms`. Every scenario asserts correctness
+(file counts, parsed counts, delete/rename/config effects, graph/search results) and checks
+foreign-key and FTS integrity. CPU time and RSS are not measured.
+
+Large-fixture medians (three repetitions; this documented environment only, not a universal
+performance guarantee):
+
+| Scenario | Median | Server median |
+| --- | --- | --- |
+| Initial scan | 8.50 s | 8.42 s |
+| Unchanged rescan | 2.25 s | 2.18 s |
+| 50 modified files | 3.23 s | 3.14 s |
+| 20 new files | 8.25 s | 8.12 s |
+| 10 deleted files | 8.49 s | 8.42 s |
+| 5 renamed files | 7.83 s | 7.76 s |
+| Resolver configuration change | 8.21 s | 8.13 s |
+| Truncated scan | 0.17 s | 0.11 s |
+
+Graph: first build 36.59 ms, cached 0.09 ms, statistics 7.01 ms, neighborhood 0.75 ms.
+Search: filename 25.24 ms, symbol 11.06 ms, FTS 11.89 ms.
+Cancellation: request 18.32 ms, accepted-to-idle 37.81 ms (all accepted, none published).
+
+Phase 9.2 comparisons are **indicative only**: the historical fixture and methodology differ.
+Bottlenecks observed in these measurements (not optimizations already applied): (1) full-tree
+hashing dominates unchanged scans (~2.1 s of 2.25 s); (2) importer re-resolution dominates any
+file-set or resolver-config change (staging rises from ~0.02–0.12 s to 5.4–6.0 s); (3) filename
+`LIKE` search is slower than symbol and FTS search on this fixture.
 
 Memory guards: stream directory scans; never load a whole repo into memory; cap file size at 1 MB
 by default; cap graph responses at 500 nodes (default 150) with a "narrow your filters" state; cap

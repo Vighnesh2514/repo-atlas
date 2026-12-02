@@ -17,7 +17,7 @@ from app.ai.consent import (
 from app.ai.service import ask_question, preview_request
 from app.api.v1.context import EvidenceResponse, ExcludedEvidenceResponse
 from app.core.config import Settings
-from app.db.session import get_db
+from app.db.session import get_db, get_snapshot_db
 from app.services.repos import get_repository_row
 
 router = APIRouter(prefix="/repos", tags=["ai"])
@@ -273,7 +273,7 @@ def preview_ai_request(
     repo_id: int,
     payload: AIRequest,
     request: Request,
-    connection: sqlite3.Connection = Depends(get_db),
+    connection: sqlite3.Connection = Depends(get_snapshot_db),
 ) -> dict[str, object]:
     return preview_request(
         connection,

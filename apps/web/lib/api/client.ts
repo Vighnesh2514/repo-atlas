@@ -6,6 +6,15 @@
  * ever present in client code.
  */
 
+/** True when an id came from a generation that has since been replaced. */
+export function isStaleGeneration(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.code === "stale_generation"
+  );
+}
+
 export class ApiError extends Error {
   readonly status: number | undefined;
   readonly code: string | undefined;

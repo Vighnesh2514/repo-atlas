@@ -46,7 +46,7 @@ def build_resolver(tmp_path: Path) -> ImportResolver:
         path.write_text("", encoding="utf-8")
 
     files = {rel: index for index, rel in enumerate(relative_paths, start=1)}
-    return ImportResolver(tmp_path, files)
+    return ImportResolver(tmp_path, list(files))
 
 
 def test_relative_typescript_import(tmp_path: Path) -> None:
@@ -88,7 +88,7 @@ def test_tsconfig_path_alias(tmp_path: Path) -> None:
 
 
 def test_unconfigured_alias_is_unresolved(tmp_path: Path) -> None:
-    resolver = ImportResolver(tmp_path, {"src/app.ts": 1})
+    resolver = ImportResolver(tmp_path, ["src/app.ts"])
     result = resolver.resolve("src/app.ts", "~/utils", "typescript")
 
     assert result.status == "unresolved"

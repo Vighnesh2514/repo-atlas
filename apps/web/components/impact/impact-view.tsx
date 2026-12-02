@@ -23,6 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { fetchImpact, type ImpactNode, type ImpactReport } from "@/lib/api/impact";
 import { listSymbols, type SymbolItem } from "@/lib/api/intelligence";
 import { getRepository, searchFiles, type SearchResult } from "@/lib/api/repos";
+import { isStaleGeneration } from "@/lib/api/client";
 import { errorMessage, formatCount } from "@/lib/format";
 import { useRepositorySelection } from "@/lib/hooks/use-repository-selection";
 import { cn } from "@/lib/utils/cn";
@@ -119,6 +120,9 @@ export function ImpactView() {
     key: string;
     items: SymbolItem[];
     total: number;
+    // Generation the symbol ids were produced from. Passed with symbol impact
+    // requests so a stale id is rejected instead of resolving to another symbol.
+    generation: number | null;
     error?: string;
   } | null>(null);
   const symbols = symbolsState?.key === symbolsKey ? symbolsState.items : [];
@@ -171,11 +175,19 @@ export function ImpactView() {
       return;
     }
     let cancelled = false;
+    // Capture the generation before the request: a generation read afterwards
+    // could be newer than the symbols actually returned.
+    const generationAtLoad = repository?.index_generation ?? null;
     void (async () => {
       try {
         const data = await listSymbols(repoId, { path, limit: 200 });
         if (!cancelled) {
-          setSymbolsState({ key: symbolsKey, items: data.symbols, total: data.total });
+          setSymbolsState({
+            key: symbolsKey,
+            items: data.symbols,
+            total: data.total,
+            generation: generationAtLoad,
+          });
         }
       } catch (caught) {
         if (!cancelled) {
@@ -183,6 +195,7 @@ export function ImpactView() {
             key: symbolsKey,
             items: [],
             total: 0,
+            generation: generationAtLoad,
             error: errorMessage(caught),
           });
         }
@@ -191,7 +204,7 @@ export function ImpactView() {
     return () => {
       cancelled = true;
     };
-  }, [repoId, path, symbolsKey]);
+  }, [repoId, path, symbolsKey, repository?.index_generation]);
 
   const analyze = useCallback(
     async (targetPath: string, targetSymbolId: number | null) => {
@@ -210,9 +223,14 @@ export function ImpactView() {
       setLoading(true);
       setError(null);
       setGenerationError(null);
+      const symbolGeneration =
+        targetSymbolId !== null && symbolsState?.key === symbolsKey
+          ? symbolsState.generation
+          : null;
       try {
         const data = await fetchImpact(repoId, trimmed, {
           symbolId: targetSymbolId,
+          generation: targetSymbolId !== null ? symbolGeneration : null,
           depth,
           maxNodes: 200,
         });
@@ -227,6 +245,20 @@ export function ImpactView() {
         if (impactRequest.current !== request) {
           return;
         }
+        if (isStaleGeneration(caught)) {
+          // The symbol id belongs to an older generation. Drop it, refresh the
+          // repository, and never retry the stale id.
+          setReport(null);
+          setSymbolId(null);
+          setError(null);
+          setGenerationError(
+            "The repository index changed. Choose the symbol again after the refresh.",
+          );
+          // refresh() reports its own failures through the repository error
+          // banner; the stale notice stays visible above it.
+          await refresh();
+          return;
+        }
         setReport(null);
         setError(errorMessage(caught));
       } finally {
@@ -235,7 +267,7 @@ export function ImpactView() {
         }
       }
     },
-    [repoId, depth],
+    [repoId, depth, symbolsKey, symbolsState, refresh],
   );
 
   useEffect(() => {
@@ -342,6 +374,11 @@ export function ImpactView() {
   if (reposError) {
     return (
       <Panel className="p-6">
+        {generationError ? (
+          <p role="status" className="mb-3 text-sm text-warn">
+            {generationError}
+          </p>
+        ) : null}
         <p role="alert" className="text-sm text-danger">
           {reposError}
         </p>
@@ -376,6 +413,11 @@ export function ImpactView() {
 
   return (
     <div className="space-y-4">
+      {generationError && report === null ? (
+        <p role="status" className="text-sm text-warn">
+          {generationError}
+        </p>
+      ) : null}
       <RepositoryReadinessNotice repository={repository} compact />
       <Panel className="p-3">
         <div className="flex flex-wrap items-center gap-2">

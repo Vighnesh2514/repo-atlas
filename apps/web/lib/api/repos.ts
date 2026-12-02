@@ -251,6 +251,37 @@ export async function startScan(repoId: number): Promise<{ run_id: number; statu
   };
 }
 
+export interface ScanCancelResult {
+  status: "cancelling";
+  repo_id: number;
+  run_id: number;
+}
+
+/**
+ * True when ``run`` belongs to a scan older than the one already known for the
+ * repository. Run ids increase monotonically, so a smaller id is a delayed
+ * response for a superseded scan and must not overwrite newer state.
+ */
+export function isStaleRun(knownRunId: number | undefined, run: ScanRun | null): boolean {
+  return run !== null && knownRunId !== undefined && run.id < knownRunId;
+}
+
+export async function cancelScan(repoId: number, runId: number): Promise<ScanCancelResult> {
+  const record = asRecord(
+    await apiFetch<unknown>(`/api/v1/repos/${repoId}/scan/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run_id: runId }),
+    }),
+    "scan cancel",
+  );
+  return {
+    status: asString(record.status, "cancel status") as "cancelling",
+    repo_id: asNumber(record.repo_id, "cancel repository id"),
+    run_id: asNumber(record.run_id, "cancel run id"),
+  };
+}
+
 export async function getScanStatus(repoId: number): Promise<ScanRun | null> {
   const payload = asRecord(await apiFetch<unknown>(`/api/v1/repos/${repoId}/index`), "scan status");
   return payload.run === null ? null : parseScanRun(payload.run);

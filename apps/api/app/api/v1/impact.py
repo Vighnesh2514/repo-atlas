@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.analysis.impact import ImpactLimits, analyze_impact
+from app.services.repos import ensure_current_generation
 from app.api.v1.graph import (
     GraphEdgeResponse,
     GraphNodeResponse,
@@ -127,11 +128,13 @@ def get_impact(
     repo_id: int,
     path: str = Query(min_length=1, max_length=4096),
     symbol_id: int | None = Query(default=None, ge=1),
+    generation: int | None = Query(default=None, ge=0),
     depth: int = Query(default=5, ge=1, le=_MAX_DEPTH),
     max_nodes: int = Query(default=200, ge=1, le=_MAX_NODES),
     max_edges: int = Query(default=600, ge=1, le=_MAX_EDGES),
     connection: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, object]:
+    ensure_current_generation(connection, repo_id, generation)
     return analyze_impact(
         connection,
         repo_id,

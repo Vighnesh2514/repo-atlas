@@ -8,8 +8,10 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.core.errors import AppError
 from app.db.session import get_db
-from app.indexer.service import start_scan
+from app.indexer.cancellation import CancellationOutcome
+from app.indexer.service import request_cancellation, start_scan
 from app.services import repos as repo_service
 
 router = APIRouter(prefix="/repos", tags=["repositories"])
@@ -76,6 +78,19 @@ class ScanStatusResponse(BaseModel):
 class ScanStartResponse(BaseModel):
     run_id: int
     status: str
+
+
+class ScanCancelRequest(BaseModel):
+    run_id: int = Field(
+        ge=1,
+        description="Run id of the scan to cancel, from the scan start or status response.",
+    )
+
+
+class ScanCancelResponse(BaseModel):
+    status: Literal["cancelling"]
+    repo_id: int
+    run_id: int
 
 
 class TreeEntryResponse(BaseModel):
@@ -163,6 +178,53 @@ def start_repository_scan(
     repo_service.get_repository(connection, repo_id)
     run_id = start_scan(repo_id, request.app.state.settings)
     return {"run_id": run_id, "status": "queued"}
+
+
+@router.post(
+    "/{repo_id}/scan/cancel",
+    response_model=ScanCancelResponse,
+    status_code=202,
+    summary="Request cancellation of the active scan",
+)
+def cancel_repository_scan(
+    repo_id: int,
+    payload: ScanCancelRequest,
+    connection: sqlite3.Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Ask the scan identified by ``run_id`` to stop before publication.
+
+    Cancellation is cooperative: the worker stops at its next checkpoint and
+    the previously published snapshot is preserved. Once publication has
+    started it cannot be interrupted, so a late request is rejected and the
+    committed result stands. The run identity is validated atomically with the
+    token lookup inside ``request_cancellation``, so a delayed request for an
+    older scan can never cancel a newer one.
+    """
+    repo_service.get_repository(connection, repo_id)
+    outcome = request_cancellation(repo_id, payload.run_id)
+
+    if outcome is CancellationOutcome.ACCEPTED:
+        return {"status": "cancelling", "repo_id": repo_id, "run_id": payload.run_id}
+    if outcome is CancellationOutcome.TOO_LATE:
+        raise AppError(
+            "Publication has started; the scan will finish atomically.",
+            code="scan_cancellation_too_late",
+            status_code=409,
+        )
+    if outcome is CancellationOutcome.STALE_RUN:
+        raise AppError(
+            "That scan is no longer the active scan for this repository.",
+            code="stale_scan_run",
+            status_code=409,
+        )
+
+    # The repository may have been deleted between the check and the request.
+    repo_service.get_repository(connection, repo_id)
+    raise AppError(
+        "No active scan to cancel.",
+        code="no_active_scan",
+        status_code=409,
+    )
 
 
 @router.get("/{repo_id}/scan", response_model=ScanStatusResponse, include_in_schema=False)

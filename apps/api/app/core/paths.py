@@ -138,6 +138,14 @@ def relative_to_posix(segments: tuple[str, ...]) -> str:
     return "/".join(segments)
 
 
+def canonical_relative_path(raw_path: str) -> str:
+    """Return the canonical POSIX form of a repository-relative path.
+
+    Absolute paths and traversal are rejected by ``normalize_relative_path``.
+    """
+    return relative_to_posix(normalize_relative_path(raw_path))
+
+
 def resolve_within_root(root: Path, segments: tuple[str, ...]) -> Path:
     """Resolve a relative path and guarantee it stays inside ``root``."""
     root_resolved = root.resolve()

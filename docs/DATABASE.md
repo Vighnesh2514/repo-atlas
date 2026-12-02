@@ -34,8 +34,11 @@ PRAGMA temp_store = MEMORY;
 PRAGMA cache_size = -20000;       -- ~20 MB, appropriate for 8 GB RAM
 ```
 
-Write policy: one writer at a time (`threading.Lock`), statement batches of ~200 rows per commit.
-Reads use short-lived connections or a read-only connection (`file:...?mode=ro`).
+Write policy: scans never mutate the published index in place. Each scan builds its changed rows in
+a per-scan staging database and publishes them in one `BEGIN IMMEDIATE` transaction (section 6).
+One writer at a time per repository (`threading.Lock`). Request reads use short-lived connections;
+GET/HEAD requests and the local-only POST read routes hold one deferred read transaction so every
+query observes a single published generation.
 
 ---
 
@@ -78,7 +81,7 @@ CREATE TABLE files (
     language      TEXT,                              -- 'javascript' | 'typescript' | 'tsx' | 'python' | NULL
     size_bytes    INTEGER NOT NULL DEFAULT 0,
     mtime_ns      INTEGER NOT NULL DEFAULT 0,
-    content_hash  TEXT,                              -- full-file sha256 hex; NULL when unreadable/unparsed
+    content_hash  TEXT,                              -- full-file sha256 of raw bytes; NULL when unreadable or awaiting parse
     line_count    INTEGER NOT NULL DEFAULT 0,
     parse_status  TEXT    NOT NULL DEFAULT 'pending'
                   CHECK (parse_status IN ('pending','ok','partial','failed','skipped')),
@@ -648,29 +651,127 @@ caller detect a concurrent rescan.
 
 ---
 
-## 6. Data lifecycle
+## 6. Scan lifecycle, publication and recovery
 
-**Phase 2/3 behaviour:** a scan replaces the repository's file and directory rows as a single run
-(`DELETE` then streamed re-insert), then re-parses supported files. Deleting file rows cascades
-symbols and edges, so intelligence results cannot be duplicated across rescans. A failed file rolls
-back only its own savepoint and is recorded with `parse_status='failed'` and a `parse_error`.
-`files.content_hash` is now populated with the full-file SHA-256 for every parsed file (Phase 5.2);
-it remains NULL for unreadable/unparsed files. The hash-based incremental rules below are still the
-target — the current implementation performs a full reparse.
+### 6.1 Main database and per-scan staging
 
-**Phase 4:** no rows are written for the graph. `repos.index_generation` is bumped at the end of a
-successful run and keys the in-memory NetworkX cache; repository deletion explicitly invalidates it.
+The published index lives in `data/atlas.db` (WAL sidecars `atlas.db-wal`/`-shm`). A scan never
+mutates it in place. Each scan creates a private SQLite file under the configured data directory
+(default `data/staging/repo-{repo_id}-run-{run_id}.staging.db`), built with the same numbered migrations, so
+staging rows use the identical schema. Only new and modified files, the complete directory set, and
+re-resolved import edges for unchanged importers are written to staging; unchanged files are never
+copied.
 
-| Event | Behaviour (Phase 3 target) |
+The staging file is removed when the scan ends, on success or failure. At startup, `sweep_staging()`
+deletes any `repo-*-run-*.staging.db*` files left by a process that stopped mid-scan. Interrupted
+`queued`/`running` runs are marked `failed`; a repository that already has a snapshot returns to
+`ready`, otherwise it becomes `error`.
+
+### 6.2 Incremental change detection
+
+`app/indexer/change_detection.py` classifies files without touching the database:
+
+- Every readable discovered file is hashed with SHA-256 over its raw bytes (`hash_file` streams in
+  1 MiB chunks; `hash_source` produces the same digest).
+- Equality is decided only by content hash. Size and modification time are never proof of equality.
+- New = observed path not in the published snapshot. Modified = observed hash differs from the
+  stored hash. Unchanged = equal hashes. Deleted = published path not observed this scan.
+- A stored `NULL` hash (a skipped/unsupported file, or a file whose parse previously failed) is not
+  proof of prior content: a readable file with no hash is treated as modified and reprocessed.
+- A file whose current hash cannot be computed is `unreadable`; it is never new, modified, unchanged
+  or deleted, so its published record survives.
+- Renames are paired only when a hash is unique among deleted paths and unique among new paths and
+  is not shared by a retained file. Other duplicates are reported as delete + new and listed as
+  ambiguous; a rename that also edits content is delete + new.
+- A truncated discovery (`max_files`) suppresses all deletions, and paths under an unreadable
+  directory are retained. A later complete scan converges to the correct state.
+
+### 6.3 Staging and intelligence
+
+New and modified files are inserted into staging with their content hash, metadata and parse status.
+Intelligence parses only those staged files and writes symbols, chunks and import edges there.
+Cross-file references use canonical repository-relative paths (`staged_edge_reference`) rather than
+main-database ids; symbol parents use staging-local indexes.
+
+When the file set changes, or a resolver-configuration file changes, import edges for unchanged
+importers are replayed from the declarations stored in the published `edges` table and resolved
+against the final path set. Source is not read or parsed for unchanged files. The resolver reads
+`tsconfig.json`/`jsconfig.json` per importer directory; hashes of those files are stored in
+`settings` under `resolver_config:{repo_id}` and any difference triggers the same re-resolution.
+
+Directories are staged in full (plus retained rows for truncated or unreadable trees) because
+publication replaces the repository's directory set.
+
+### 6.4 Atomic publication
+
+`app/indexer/publication.py` attaches staging to the main database and runs one `BEGIN IMMEDIATE`
+transaction:
+
+1. Verify the repository exists and `index_generation` still equals the scan's baseline.
+2. Delete genuinely deleted paths (cascades to symbols, edges and chunks; FTS triggers fire).
+3. Update modified files in place (ids preserved) and replace their symbols, chunks and outgoing
+   edges.
+4. Insert new files and map staged ids to main ids by `rel_path`.
+5. Insert symbols (parents remapped through the natural key `(file_id, qualname, start_line)`),
+   chunks, and edges resolved by endpoint path.
+6. Replace directories and recompute `file_count`, `directory_count`, `supported_file_count`,
+   `total_size_bytes`, `symbol_count`, `import_count`, `dependency_count`.
+7. Mark the run `completed`, set the repository `ready`, and increment `index_generation`, all in the
+   same commit.
+
+Readers use WAL and therefore see either the previous snapshot or the new one, never a mixture.
+GET/HEAD requests and the local-only POST read routes (context, AI preview, review preview) hold a
+single deferred read transaction for the request. Any publication error rolls back the whole
+transaction; nothing is partially visible. `SQLITE_BUSY`/`LOCKED` gets one bounded retry; generation
+conflicts and missing repositories are never retried.
+
+### 6.5 Failure and recovery
+
+| Situation | Result |
 | --- | --- |
-| Repo deleted | `ON DELETE CASCADE` removes files → symbols/edges/chunks (triggers keep FTS in sync) |
-| File deleted from disk | row marked `parse_status='skipped'` in the run, then removed in cleanup; FTS triggers fire |
-| File changed | content hash differs → symbols, edges, chunks replaced for that file only |
-| File unchanged | hash equal → skipped, `files_unchanged++` |
-| Re-index failed | previous snapshot retained; `repos.status='error'`; run row records the message |
-| DB corruption | delete `data/atlas.db*`, re-index |
+| Failure before publication (discovery, hashing, staging, intelligence) | Staging is discarded; `index_runs.status='failed'`; the published snapshot and generation are unchanged; the repository stays `ready` when a snapshot exists, otherwise `error`; `scan_failed` is logged. |
+| Cancellation accepted before publication | Staging is discarded; the run is marked `cancelled`; snapshot and generation are unchanged; status `ready`/`error` as above; `scan_cancelled` is logged. A request after publication has begun is reported as too late. |
+| Publication failure | The transaction rolls back completely; run `failed`; the previous snapshot and aggregates are intact; repository `ready` if a snapshot existed, else `error`. |
+| Failure after successful publication (config-hash store, unchanged-file mtime refresh, or any later step) | The committed snapshot is authoritative: the run stays `completed`, the repository `ready`, and the generation is unchanged. Failures are logged as `scan_post_publication_failed` with the operation; follow-up steps run independently and `scan_failed` is not emitted. The next scan repairs stale config metadata the same way a config change would. |
+| Application restart during a scan | Startup reconciliation marks `queued`/`running` runs `failed`, returns repositories with a snapshot to `ready`, and sweeps orphan staging files. |
+| Repository deleted during a scan | Publication and status updates find no repository and do not recreate it; the run row is cascade-deleted with the repository. |
+| Generation conflict | Publication refuses when `index_generation` no longer matches the baseline; status updates are generation-guarded so an older scan cannot overwrite a newer one. |
 
----
+**Status values:** `index_runs.status` is one of `queued`, `running`, `completed`, `failed`,
+`cancelled`. `repos.status` is `new`, `indexing`, `ready`, `error`.
+
+### 6.6 Scan cancellation
+
+Cancellation is cooperative, repository-scoped and run-scoped:
+
+- `POST /api/v1/repos/{repo_id}/scan/cancel` with `{"run_id": <id>}`.
+- `202` `{"status": "cancelling", "repo_id": .., "run_id": ..}` when the request matches the active
+  run.
+- `409 scan_cancellation_too_late` once publication has started; the scan finishes atomically.
+- `409 stale_scan_run` when a different run is active (a delayed request for an older scan).
+- `409 no_active_scan` when nothing is running; `404 repository_not_found` if the repository is gone.
+- `422` for a missing or invalid body.
+
+Checkpoints run between directories, before hashing each file, per intelligence page and file, and
+at the publication gate. The gate and a cancellation request share one lock, so either the request
+wins and nothing is published, or publication begins and later requests are too late. The worker is
+never terminated. In the UI, "Cancel scan" appears only for a known run id, becomes "Cancelling…"
+after acceptance, polling continues, `cancelled` is terminal, and responses for superseded run ids
+are ignored.
+
+### 6.7 Identifier generation protection
+
+File, symbol and edge ids are SQLite rowids and are not guaranteed to be permanently stable across
+scans. Endpoints that accept ids take an optional `generation`:
+
+- `GET /repos/{id}/impact` (`symbol_id`, `generation`)
+- `GET /repos/{id}/graph/nodes/{file_id}` (`generation`)
+- `GET /repos/{id}/graph/neighborhood` (`file_id`, `generation`)
+
+A supplied generation that differs from the repository's current `index_generation` returns
+`409 stale_generation`; omitting it preserves the previous behaviour. AI evidence and review reports
+are validated against the current generation and file content hash and never trust a bare id across
+a publication.
 
 ## 7. Size expectations (8 GB machine, MVP)
 

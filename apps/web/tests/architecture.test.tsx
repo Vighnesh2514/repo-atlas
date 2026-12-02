@@ -439,4 +439,43 @@ describe("ArchitectureView", () => {
     expect(await screen.findByText(/graph limited/i)).toBeInTheDocument();
     expect(screen.getByText(/narrow by folder/i)).toBeInTheDocument();
   });
+
+  it("refreshes the graph when a node id belongs to a stale generation", async () => {
+    let overviewCalls = 0;
+    let nodeCalls = 0;
+    const fetchMock = installFetch([
+      (url: string, init?: RequestInit) => {
+        const parsed = new URL(url, "http://local");
+        if (parsed.pathname === "/api/v1/repos/1/graph") {
+          overviewCalls += 1;
+        }
+        if (parsed.pathname === "/api/v1/repos/1/graph/nodes/1") {
+          nodeCalls += 1;
+          return jsonResponse(
+            {
+              error: {
+                code: "stale_generation",
+                message: "The repository index changed. Refresh the data and try again.",
+              },
+            },
+            409,
+          );
+        }
+        return baseRoutes(url, init);
+      },
+    ]);
+    renderView();
+    await waitForGraph();
+    const before = overviewCalls;
+
+    await userEvent.click(screen.getByTestId("node-1"));
+
+    expect(await screen.findByText(/repository index changed/i)).toBeInTheDocument();
+    await waitFor(() => expect(overviewCalls).toBeGreaterThan(before));
+    expect(nodeCalls).toBe(1);
+    const nodeUrl = fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .find((url) => url.includes("/graph/nodes/1"));
+    expect(new URL(nodeUrl ?? "", "http://local").searchParams.get("generation")).toBe("1");
+  });
 });

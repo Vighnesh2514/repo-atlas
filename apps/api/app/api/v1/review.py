@@ -12,7 +12,7 @@ from app.ai.review import execute_review, preview_review, review_status
 from app.ai.review_report import export_report
 from app.ai.review_report_store import get_report
 from app.api.v1.change_impact import FreshnessResponse
-from app.db.session import get_db
+from app.db.session import get_db, get_snapshot_db
 
 router = APIRouter(prefix="/repos", tags=["review"])
 
@@ -326,7 +326,7 @@ def preview_review_request(
     repo_id: int,
     payload: ReviewScopeRequest,
     request: Request,
-    connection: sqlite3.Connection = Depends(get_db),
+    connection: sqlite3.Connection = Depends(get_snapshot_db),
 ) -> dict[str, object]:
     return preview_review(
         connection,

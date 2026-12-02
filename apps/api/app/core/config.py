@@ -192,6 +192,10 @@ class Settings:
         return self.data_dir / "atlas.db"
 
     @property
+    def staging_dir(self) -> Path:
+        return self.data_dir / "staging"
+
+    @property
     def migrations_dir(self) -> Path:
         return Path(__file__).resolve().parent.parent / "db" / "migrations"
 

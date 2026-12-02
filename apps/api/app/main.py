@@ -29,6 +29,7 @@ from app.core.middleware import (
 )
 from app.db.connection import apply_migrations, connect
 from app.indexer.service import reconcile_interrupted_scans
+from app.indexer.staging import sweep_staging
 
 logger = logging.getLogger("repo_atlas.app")
 
@@ -48,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with closing(connect(resolved.database_path)) as connection:
             applied = apply_migrations(connection, resolved.migrations_dir)
             recovered = reconcile_interrupted_scans(connection)
+        staging_removed = sweep_staging(resolved)
         logger.info(
             "startup_complete",
             extra={
@@ -55,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "environment": resolved.environment,
                 "migrations_applied": applied,
                 "interrupted_runs_failed": recovered,
+                "staging_files_removed": staging_removed,
             },
         )
         yield

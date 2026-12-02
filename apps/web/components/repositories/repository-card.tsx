@@ -13,11 +13,22 @@ import { formatBytes, formatCount, formatRelativeTime } from "@/lib/format";
 interface RepositoryCardProps {
   repository: RepositorySummary;
   run: ScanRun | null | undefined;
+  canCancel?: boolean;
+  cancelling?: boolean;
   onScan: (repository: RepositorySummary) => void;
+  onCancel?: (repository: RepositorySummary) => void;
   onDelete: (repository: RepositorySummary) => void;
 }
 
-export function RepositoryCard({ repository, run, onScan, onDelete }: RepositoryCardProps) {
+export function RepositoryCard({
+  repository,
+  run,
+  canCancel = false,
+  cancelling = false,
+  onScan,
+  onCancel,
+  onDelete,
+}: RepositoryCardProps) {
   const [confirming, setConfirming] = useState(false);
   const scanning =
     repository.status === "indexing" ||
@@ -91,6 +102,12 @@ export function RepositoryCard({ repository, run, onScan, onDelete }: Repository
           </p>
         ) : null}
 
+        {run?.status === "cancelled" ? (
+          <p className="mb-3 text-[11px] text-warn">
+            Scan cancelled. The previously published index is still available.
+          </p>
+        ) : null}
+
         {run?.truncated ? (
           <p className="mb-3 text-[11px] text-warn">
             Scan stopped at the configured file limit. Some files are not indexed.
@@ -114,6 +131,17 @@ export function RepositoryCard({ repository, run, onScan, onDelete }: Repository
             <Icon name="refresh" className="size-3.5" />
             {repository.status === "new" ? "Scan" : "Rescan"}
           </Button>
+          {scanning && canCancel && onCancel ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onCancel(repository)}
+              disabled={cancelling}
+            >
+              <Icon name="close" className="size-3.5" />
+              {cancelling ? "Cancelling…" : "Cancel scan"}
+            </Button>
+          ) : null}
 
           <div className="ml-auto flex items-center gap-2">
             {confirming ? (

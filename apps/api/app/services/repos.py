@@ -137,6 +137,36 @@ def get_repository_row(connection: sqlite3.Connection, repo_id: int) -> sqlite3.
     return row
 
 
+def ensure_current_generation(
+    connection: sqlite3.Connection,
+    repo_id: int,
+    expected_generation: int | None,
+) -> int:
+    """Reject requests carrying identifiers from an older published generation.
+
+    Call this as the first read on a request connection: the read transaction is
+    deferred until that point, so the generation check and every later read in
+    the handler observe the same snapshot.
+    """
+    row = connection.execute(
+        "SELECT index_generation FROM repos WHERE id = ?", (repo_id,)
+    ).fetchone()
+    if row is None:
+        raise AppError("Repository not found.", code="repository_not_found", status_code=404)
+    current = int(row["index_generation"])
+    if expected_generation is not None and expected_generation != current:
+        raise AppError(
+            "The repository index changed. Refresh the data and try again.",
+            code="stale_generation",
+            status_code=409,
+            details={
+                "expected_generation": expected_generation,
+                "current_generation": current,
+            },
+        )
+    return current
+
+
 def delete_repository(connection: sqlite3.Connection, repo_id: int) -> None:
     get_repository_row(connection, repo_id)
     delete_consent(connection, repo_id)

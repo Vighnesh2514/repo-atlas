@@ -189,7 +189,9 @@ def test_concurrent_scan_is_rejected(
     started = threading.Event()
     release = threading.Event()
 
-    def blocking_run(repo_id: int, run_id: int, scan_settings: Settings) -> None:
+    def blocking_run(
+        repo_id: int, run_id: int, scan_settings: Settings, cancellation
+    ) -> None:
         started.set()
         release.wait(5)
 

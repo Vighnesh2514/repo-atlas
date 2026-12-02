@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import posixpath
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +29,7 @@ _PYTHON_ROOT_MARKERS = {
 }
 
 
-def derive_python_roots(files: dict[str, int]) -> tuple[str, ...]:
+def derive_python_roots(paths: Iterable[str]) -> tuple[str, ...]:
     """Find plausible sys.path roots in a monorepo.
 
     The repository root, directories with Python project markers, and parents of
@@ -39,8 +40,9 @@ def derive_python_roots(files: dict[str, int]) -> tuple[str, ...]:
     roots: set[str] = {""}
     package_dirs: set[str] = set()
     marker_dirs: set[str] = set()
+    paths = tuple(paths)
 
-    for path in files:
+    for path in paths:
         directory, _, name = path.rpartition("/")
         lowered = name.lower()
         if lowered == "__init__.py":
@@ -54,10 +56,10 @@ def derive_python_roots(files: dict[str, int]) -> tuple[str, ...]:
         if parent not in package_dirs:
             roots.add(parent)
 
-    if any(path.startswith("src/") for path in files):
+    if any(path.startswith("src/") for path in paths):
         roots.add("src")
 
-    return tuple(sorted(roots, key=len))
+    return tuple(sorted(roots, key=lambda root: (len(root), root)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,12 +102,21 @@ def _clean_rel(value: str) -> str | None:
 
 
 class ImportResolver:
-    def __init__(self, root: Path, files: dict[str, int]) -> None:
+    """Resolves import specifiers against a set of known repository paths.
+
+    ``known_paths`` are canonical repository-relative POSIX paths: the files that
+    make up the index. An import resolves only to one of them, so nothing outside
+    the index is reachable, even if the file exists under ``root``. Order is kept
+    from the input because the case-insensitive fallback depends on it.
+    """
+
+    def __init__(self, root: Path, known_paths: Iterable[str]) -> None:
         self.root = root
-        self.files = files
-        self._lower = {path.lower(): path for path in files}
+        self._known = tuple(dict.fromkeys(known_paths))
+        self._known_set = frozenset(self._known)
+        self._lower = {path.lower(): path for path in self._known}
         self._tsconfig_cache: dict[str, TsConfig | None] = {}
-        self._python_roots = derive_python_roots(files)
+        self._python_roots = derive_python_roots(self._known)
         self._python_top_names = self._collect_python_top_names()
 
     # ------------------------------------------------------------------ public
@@ -131,7 +142,7 @@ class ImportResolver:
             if value is None or value in seen:
                 continue
             seen.add(value)
-            actual = value if value in self.files else self._lower.get(value.lower())
+            actual = value if value in self._known_set else self._lower.get(value.lower())
             if actual is not None and actual not in matches:
                 matches.append(actual)
         return matches
@@ -258,7 +269,7 @@ class ImportResolver:
         names: set[str] = set()
         for prefix in self._python_roots:
             start = f"{prefix}/" if prefix else ""
-            for path in self.files:
+            for path in self._known:
                 if not path.startswith(start) or not path.endswith((".py", ".pyi")):
                     continue
                 remainder = path[len(start) :]

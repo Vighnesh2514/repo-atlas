@@ -36,6 +36,7 @@ import {
   type GraphNeighborhood,
   type GraphOverview,
 } from "@/lib/api/graph";
+import { isStaleGeneration } from "@/lib/api/client";
 import { errorMessage, formatCount } from "@/lib/format";
 import { useRepositorySelection } from "@/lib/hooks/use-repository-selection";
 import { layoutGraph, NODE_HEIGHT, NODE_WIDTH } from "@/lib/graph/layout";
@@ -193,18 +194,29 @@ function ArchitectureWorkspace() {
 
       (async () => {
         try {
-          const data = await fetchGraphNode(repoId, node.id);
+          const data = await fetchGraphNode(repoId, node.id, {
+            generation: overview?.generation ?? null,
+          });
           if (detailRequest.current === request) {
             setDetails({ id: node.id, data });
           }
         } catch (caught) {
           if (detailRequest.current === request) {
-            setDetails({ id: node.id, error: errorMessage(caught) });
+            if (isStaleGeneration(caught)) {
+              // The node id belongs to an older graph; never retry it.
+              setDetails(null);
+              setSelectedNodeId(null);
+              setSelectedEdge(null);
+              setActionError("The repository index changed. Refreshing the graph.");
+              setOverviewToken((value) => value + 1);
+            } else {
+              setDetails({ id: node.id, error: errorMessage(caught) });
+            }
           }
         }
       })();
     },
-    [repoId],
+    [repoId, overview],
   );
 
   const runSearch = useCallback(
@@ -268,11 +280,19 @@ function ArchitectureWorkspace() {
     }
     void (async () => {
       try {
-        const data = await fetchNeighborhood(repoId, node.id, { depth: 1 });
+        const data = await fetchNeighborhood(repoId, node.id, {
+          depth: 1,
+          generation: overview?.generation ?? null,
+        });
         setNeighborhood({ key: filterKey, data });
         selectNode(node);
       } catch (caught) {
-        setActionError(errorMessage(caught));
+        if (isStaleGeneration(caught)) {
+          setActionError("The repository index changed. Refreshing the graph.");
+          setOverviewToken((value) => value + 1);
+        } else {
+          setActionError(errorMessage(caught));
+        }
       }
     })();
   };
@@ -288,15 +308,21 @@ function ArchitectureWorkspace() {
         const data = await fetchNeighborhood(repoId, fileId, {
           depth: 1,
           direction: "both",
+          generation: overview?.generation ?? null,
         });
         setNeighborhood({ key: filterKey, data });
       } catch (caught) {
-        setActionError(errorMessage(caught));
+        if (isStaleGeneration(caught)) {
+          setActionError("The repository index changed. Refreshing the graph.");
+          setOverviewToken((value) => value + 1);
+        } else {
+          setActionError(errorMessage(caught));
+        }
       } finally {
         setExpanding(false);
       }
     },
-    [repoId, filterKey],
+    [repoId, filterKey, overview],
   );
 
   const resetOverview = () => {

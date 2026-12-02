@@ -72,6 +72,7 @@ class ScanStats:
     skipped_directories: int = 0
     total_bytes: int = 0
     truncated: bool = False
+    unreadable_paths: list[str] = field(default_factory=list)
 
 
 ScanEvent = tuple[str, object]
@@ -84,23 +85,15 @@ def _scandir(path: Path) -> os.ScandirIterator[str]:
 
 def _is_link(entry: os.DirEntry[str]) -> bool:
     """True for symlinks and Windows junctions (both are never followed)."""
-    try:
-        if entry.is_symlink():
-            return True
-        is_junction = getattr(entry, "is_junction", None)
-        if callable(is_junction) and is_junction():
-            return True
-    except OSError:
+    if entry.is_symlink():
         return True
-    return False
+    is_junction = getattr(entry, "is_junction", None)
+    return bool(callable(is_junction) and is_junction())
 
 
 def _sniff_binary(path: str) -> bool:
-    try:
-        with open(path, "rb") as handle:
-            head = handle.read(_SNIFF_BYTES)
-    except OSError:
-        return True
+    with open(path, "rb") as handle:
+        head = handle.read(_SNIFF_BYTES)
     return looks_binary(head)
 
 
@@ -137,6 +130,7 @@ def iter_scan(root: Path, limits: ScanLimits, stats: ScanStats) -> Iterator[Scan
                 entries = sorted(iterator, key=lambda item: item.name.lower())
         except PermissionError:
             stats.skipped_directories += 1
+            stats.unreadable_paths.append(rel_dir)
             logger.warning(
                 "scan_permission_denied",
                 extra={"event": "scan_permission_denied", "path": rel_dir},
@@ -144,6 +138,7 @@ def iter_scan(root: Path, limits: ScanLimits, stats: ScanStats) -> Iterator[Scan
             continue
         except OSError:
             stats.skipped_directories += 1
+            stats.unreadable_paths.append(rel_dir)
             logger.warning(
                 "scan_directory_unreadable",
                 extra={"event": "scan_directory_unreadable", "path": rel_dir},
@@ -160,9 +155,20 @@ def iter_scan(root: Path, limits: ScanLimits, stats: ScanStats) -> Iterator[Scan
                 is_directory = entry.is_dir(follow_symlinks=False)
             except OSError:
                 stats.skipped_files += 1
+                stats.unreadable_paths.append(_join(rel_dir, entry.name))
                 continue
 
-            if _is_link(entry):
+            try:
+                is_link = _is_link(entry)
+            except OSError:
+                if is_directory:
+                    stats.skipped_directories += 1
+                else:
+                    stats.skipped_files += 1
+                stats.unreadable_paths.append(_join(rel_dir, entry.name))
+                continue
+
+            if is_link:
                 if is_directory:
                     stats.skipped_directories += 1
                 else:
@@ -199,6 +205,7 @@ def iter_scan(root: Path, limits: ScanLimits, stats: ScanStats) -> Iterator[Scan
                 file_stat = entry.stat(follow_symlinks=False)
             except OSError:
                 stats.skipped_files += 1
+                stats.unreadable_paths.append(_join(rel_dir, name))
                 continue
 
             if not stat.S_ISREG(file_stat.st_mode):
@@ -209,9 +216,16 @@ def iter_scan(root: Path, limits: ScanLimits, stats: ScanStats) -> Iterator[Scan
                 stats.skipped_files += 1
                 continue
 
-            if not is_known_text(name) and _sniff_binary(entry.path):
-                stats.skipped_files += 1
-                continue
+            if not is_known_text(name):
+                try:
+                    sniffed_binary = _sniff_binary(entry.path)
+                except OSError:
+                    stats.skipped_files += 1
+                    stats.unreadable_paths.append(_join(rel_dir, name))
+                    continue
+                if sniffed_binary:
+                    stats.skipped_files += 1
+                    continue
 
             language = language_for(name)
             too_large = file_stat.st_size > limits.max_file_bytes

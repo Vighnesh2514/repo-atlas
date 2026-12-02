@@ -627,4 +627,91 @@ describe("ImpactView", () => {
     expect(screen.getByText(/Import name matches 2 symbols/)).toBeInTheDocument();
     expect(screen.getByText(/receive no unique-match score bonus/)).toBeInTheDocument();
   });
+
+  it("sends the symbol generation and rejects a stale symbol without retrying", async () => {
+    nav.params = new URLSearchParams("repo=1&path=core.py");
+    let symbolCalls = 0;
+    let listCalls = 0;
+    const fetchMock = installFetch([
+      (url: string, init?: RequestInit) => {
+        const parsed = new URL(url, "http://local");
+        if (parsed.pathname === "/api/v1/repos" && !init?.method) {
+          listCalls += 1;
+          return jsonResponse({ repositories: [repositoryFixture()], total: 1 });
+        }
+        if (
+          parsed.pathname === "/api/v1/repos/1/impact" &&
+          parsed.searchParams.has("symbol_id")
+        ) {
+          symbolCalls += 1;
+          return jsonResponse(
+            {
+              error: {
+                code: "stale_generation",
+                message: "The repository index changed. Refresh the data and try again.",
+              },
+            },
+            409,
+          );
+        }
+        return undefined;
+      },
+      ...routes(),
+    ]);
+    await ready();
+
+    const select = screen.getByLabelText("Impact symbol");
+    await waitFor(() => expect(select).not.toBeDisabled());
+    await userEvent.selectOptions(select, "10");
+    await userEvent.click(screen.getByRole("button", { name: "Analyze symbol impact" }));
+
+    expect(await screen.findByText(/Choose the symbol again/)).toBeInTheDocument();
+    expect(symbolCalls).toBe(1);
+    const symbolUrl = fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .find((url) => url.includes("symbol_id=10"));
+    expect(new URL(symbolUrl ?? "", "http://local").searchParams.get("generation")).toBe("1");
+    await waitFor(() => expect(listCalls).toBeGreaterThanOrEqual(2));
+    expect((screen.getByLabelText("Impact symbol") as HTMLSelectElement).value).toBe("");
+  });
+
+  it("reports a stale symbol when the refresh also fails", async () => {
+    nav.params = new URLSearchParams("repo=1&path=core.py");
+    let failRefresh = false;
+    installFetch([
+      (url: string, init?: RequestInit) => {
+        const parsed = new URL(url, "http://local");
+        if (parsed.pathname === "/api/v1/repos" && !init?.method) {
+          if (failRefresh) {
+            return jsonResponse(
+              { error: { code: "refresh_failed", message: "Refresh failed safely." } },
+              500,
+            );
+          }
+          return jsonResponse({ repositories: [repositoryFixture()], total: 1 });
+        }
+        if (
+          parsed.pathname === "/api/v1/repos/1/impact" &&
+          parsed.searchParams.has("symbol_id")
+        ) {
+          return jsonResponse(
+            { error: { code: "stale_generation", message: "Stale." } },
+            409,
+          );
+        }
+        return undefined;
+      },
+      ...routes(),
+    ]);
+    await ready();
+    failRefresh = true;
+
+    const select = screen.getByLabelText("Impact symbol");
+    await waitFor(() => expect(select).not.toBeDisabled());
+    await userEvent.selectOptions(select, "10");
+    await userEvent.click(screen.getByRole("button", { name: "Analyze symbol impact" }));
+
+    expect(await screen.findByText(/Choose the symbol again/)).toBeInTheDocument();
+    expect(await screen.findByText("Refresh failed safely.")).toBeInTheDocument();
+  });
 });

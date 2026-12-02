@@ -11,14 +11,17 @@ import json
 import logging
 import sqlite3
 import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from app.analysis.resolver import ImportResolver, Resolution
 from app.core.config import Settings
 from app.core.errors import AppError
-from app.core.paths import resolve_within_root
+from app.core.paths import canonical_relative_path, resolve_within_root
 from app.indexer.chunks import hash_source, index_code_chunks
+from app.indexer.staging import ensure_path_reference_table
 from app.parsers.base import ParsedImport, ParsedSymbol
 from app.parsers.engine import parse_source
 
@@ -45,25 +48,183 @@ class IntelligenceStats:
         return self.files_parsed + self.files_failed
 
 
+@dataclass(frozen=True, slots=True)
+class _EdgeDraft:
+    """One import edge before its destination is written.
+
+    ``target_path`` is set only when the target is part of the repository index.
+    """
+
+    repo_id: int
+    src_file_id: int
+    src_path: str
+    target_path: str | None
+    kind: str
+    target_specifier: str
+    target_kind: str
+    confidence: str
+    resolution: str
+    reason: str | None
+    line: int
+    col: int
+    status: str
+    import_type: str
+    imported_name: str | None
+    alias: str | None
+    is_type_only: int
+
+
+_EDGE_INSERT_SQL = """
+    INSERT INTO edges (
+        repo_id, src_file_id, dst_file_id, kind, target_specifier,
+        target_kind, confidence, resolution, reason, line, col,
+        status, import_type, imported_name, alias, is_type_only
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def _edge_values(edge: _EdgeDraft, dst_file_id: int | None) -> tuple[object, ...]:
+    return (
+        edge.repo_id,
+        edge.src_file_id,
+        dst_file_id,
+        edge.kind,
+        edge.target_specifier,
+        edge.target_kind,
+        edge.confidence,
+        edge.resolution,
+        edge.reason,
+        edge.line,
+        edge.col,
+        edge.status,
+        edge.import_type,
+        edge.imported_name,
+        edge.alias,
+        edge.is_type_only,
+    )
+
+
+class ImportTargets(Protocol):
+    """Where import edges point, in the database that is being written."""
+
+    def contains(self, path: str) -> bool: ...
+
+    def resolver_paths(self) -> Sequence[str]: ...
+
+    def store(self, connection: sqlite3.Connection, edges: list[_EdgeDraft]) -> None: ...
+
+
+class IdImportTargets:
+    """Targets addressed by ``files.id`` in the same database. Production path.
+
+    The ids are used only for writing ``dst_file_id``. Resolution sees the paths,
+    in the order the mapping was built.
+    """
+
+    def __init__(self, files: Mapping[str, int]) -> None:
+        self._files = files
+
+    def contains(self, path: str) -> bool:
+        return path in self._files
+
+    def resolver_paths(self) -> Sequence[str]:
+        return tuple(self._files)
+
+    def store(self, connection: sqlite3.Connection, edges: list[_EdgeDraft]) -> None:
+        if not edges:
+            return
+        connection.executemany(
+            _EDGE_INSERT_SQL,
+            [
+                _edge_values(
+                    edge,
+                    self._files[edge.target_path] if edge.target_path is not None else None,
+                )
+                for edge in edges
+            ],
+        )
+
+
+class PathImportTargets:
+    """Targets addressed by canonical repository-relative path. Staging databases.
+
+    The known paths are the repository's complete final file set, not only the
+    files written to the staging database. Each stored edge keeps its source and
+    target paths in ``staged_edge_reference`` so publication can map them to
+    main-database ids later.
+    """
+
+    def __init__(self, known_paths: Iterable[str]) -> None:
+        canonical = tuple(canonical_relative_path(path) for path in known_paths)
+        self._ordered = canonical
+        self._paths = frozenset(canonical)
+        if len(self._paths) != len(canonical):
+            raise ValueError("Repository paths are not unique after normalisation.")
+
+    def contains(self, path: str) -> bool:
+        return path in self._paths
+
+    def resolver_paths(self) -> Sequence[str]:
+        return self._ordered
+
+    def store(self, connection: sqlite3.Connection, edges: list[_EdgeDraft]) -> None:
+        if not edges:
+            return
+        ensure_path_reference_table(connection)
+        for edge in edges:
+            cursor = connection.execute(_EDGE_INSERT_SQL, _edge_values(edge, None))
+            connection.execute(
+                "INSERT INTO staged_edge_reference (edge_id, src_path, target_path) VALUES (?, ?, ?)",
+                (int(cursor.lastrowid), edge.src_path, edge.target_path),
+            )
+
+
 def run_intelligence(
     connection: sqlite3.Connection,
     repo_id: int,
     root: Path,
     run_id: int,
     settings: Settings,
+    file_ids: frozenset[int] | None = None,
+    *,
+    targets: ImportTargets | None = None,
+    cancel_check: Callable[[], None] | None = None,
 ) -> IntelligenceStats:
-    files = {
-        row["rel_path"]: int(row["id"])
-        for row in connection.execute(
-            "SELECT id, rel_path FROM files WHERE repo_id = ?", (repo_id,)
+    """Parse staged files and persist symbols, imports and chunks.
+
+    ``cancel_check`` is optional so existing callers are unchanged. When given,
+    it is called only at safe boundaries between files and pages; it must raise
+    to abort. A cancellation is never swallowed by the per-file error handler.
+    """
+    if targets is None:
+        targets = IdImportTargets(
+            {
+                row["rel_path"]: int(row["id"])
+                for row in connection.execute(
+                    "SELECT id, rel_path FROM files WHERE repo_id = ?", (repo_id,)
+                )
+            }
         )
-    }
-    resolver = ImportResolver(root, files)
+    else:
+        staged = [
+            row["rel_path"]
+            for row in connection.execute(
+                "SELECT rel_path FROM files WHERE repo_id = ?", (repo_id,)
+            )
+        ]
+        unknown = [path for path in staged if not targets.contains(path)]
+        if unknown:
+            raise ValueError(
+                f"{len(unknown)} staged file(s) are not in the repository path index."
+            )
+    resolver = ImportResolver(root, targets.resolver_paths())
     stats = IntelligenceStats()
     last_id = 0
     limit = min(settings.max_file_bytes, MAX_PARSE_FILE_BYTES)
 
     while True:
+        if cancel_check is not None:
+            cancel_check()
         rows = connection.execute(
             """
             SELECT id, rel_path, language, size_bytes
@@ -78,6 +239,12 @@ def run_intelligence(
             break
 
         for row in rows:
+            if file_ids is not None and int(row["id"]) not in file_ids:
+                continue
+            # Outside the per-file try: cancellation must abort the scan, not be
+            # recorded as a parse failure.
+            if cancel_check is not None:
+                cancel_check()
             try:
                 connection.execute("SAVEPOINT file_parse")
                 _parse_file(
@@ -85,7 +252,7 @@ def run_intelligence(
                     repo_id=repo_id,
                     root=root,
                     row=row,
-                    files=files,
+                    targets=targets,
                     resolver=resolver,
                     stats=stats,
                     max_bytes=limit,
@@ -114,9 +281,9 @@ def run_intelligence(
                 )
                 stats.files_failed += 1
 
+        if cancel_check is not None:
+            cancel_check()
         last_id = int(rows[-1]["id"])
-        connection.commit()
-        _write_run_progress(connection, run_id, stats)
         connection.commit()
 
     return stats
@@ -128,7 +295,7 @@ def _parse_file(
     repo_id: int,
     root: Path,
     row: sqlite3.Row,
-    files: dict[str, int],
+    targets: ImportTargets,
     resolver: ImportResolver,
     stats: IntelligenceStats,
     max_bytes: int,
@@ -193,7 +360,7 @@ def _parse_file(
         rel_path=rel_path,
         language=language,
         imports=imports,
-        files=files,
+        targets=targets,
         resolver=resolver,
     )
 
@@ -296,6 +463,38 @@ def _insert_symbols(
     return inserted
 
 
+def insert_import_edges(
+    connection: sqlite3.Connection,
+    *,
+    repo_id: int,
+    file_id: int,
+    rel_path: str,
+    language: str,
+    imports: list[ParsedImport],
+    resolver: ImportResolver,
+    files: Mapping[str, int] | None = None,
+    targets: ImportTargets | None = None,
+) -> None:
+    """Resolve and store import declarations for a file without parsing it again.
+
+    Pass either ``files`` (ids in this database) or ``targets``.
+    """
+    if targets is None:
+        if files is None:
+            raise ValueError("insert_import_edges needs files or targets.")
+        targets = IdImportTargets(files)
+    _insert_imports(
+        connection,
+        repo_id=repo_id,
+        file_id=file_id,
+        rel_path=rel_path,
+        language=language,
+        imports=imports,
+        targets=targets,
+        resolver=resolver,
+    )
+
+
 def _insert_imports(
     connection: sqlite3.Connection,
     *,
@@ -304,20 +503,22 @@ def _insert_imports(
     rel_path: str,
     language: str,
     imports: list[ParsedImport],
-    files: dict[str, int],
+    targets: ImportTargets,
     resolver: ImportResolver,
 ) -> tuple[int, int]:
     resolved_count = 0
-    rows: list[tuple[object, ...]] = []
+    drafts: list[_EdgeDraft] = []
 
     for declaration in imports:
         resolution: Resolution = resolver.resolve(
             rel_path, declaration.module, language, declaration.imported_name
         )
-        target_file_id = None
+        target_path: str | None = None
         if resolution.status == "resolved" and resolution.target_path is not None:
-            target_file_id = files.get(resolution.target_path)
-            if target_file_id is None:
+            if targets.contains(resolution.target_path):
+                target_path = resolution.target_path
+                resolved_count += 1
+            else:
                 resolution = Resolution(
                     status="unresolved",
                     target_path=None,
@@ -325,48 +526,36 @@ def _insert_imports(
                     method="unknown",
                     reason="Resolved target is not part of the repository index.",
                 )
-            else:
-                resolved_count += 1
 
         target_kind = {
             "resolved": "file",
             "external": "package",
         }.get(resolution.status, "unresolved")
 
-        rows.append(
-            (
-                repo_id,
-                file_id,
-                target_file_id,
-                declaration.kind,
-                declaration.module,
-                target_kind,
-                resolution.confidence,
-                resolution.method,
-                resolution.reason,
-                declaration.line,
-                declaration.col,
-                resolution.status,
-                declaration.import_type,
-                declaration.imported_name,
-                declaration.alias,
-                1 if declaration.is_type_only else 0,
+        drafts.append(
+            _EdgeDraft(
+                repo_id=repo_id,
+                src_file_id=file_id,
+                src_path=rel_path,
+                target_path=target_path,
+                kind=declaration.kind,
+                target_specifier=declaration.module,
+                target_kind=target_kind,
+                confidence=resolution.confidence,
+                resolution=resolution.method,
+                reason=resolution.reason,
+                line=declaration.line,
+                col=declaration.col,
+                status=resolution.status,
+                import_type=declaration.import_type,
+                imported_name=declaration.imported_name,
+                alias=declaration.alias,
+                is_type_only=1 if declaration.is_type_only else 0,
             )
         )
 
-    if rows:
-        connection.executemany(
-            """
-            INSERT INTO edges (
-                repo_id, src_file_id, dst_file_id, kind, target_specifier,
-                target_kind, confidence, resolution, reason, line, col,
-                status, import_type, imported_name, alias, is_type_only
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            rows,
-        )
-
-    return len(rows), resolved_count
+    targets.store(connection, drafts)
+    return len(drafts), resolved_count
 
 
 def _mark_file(
@@ -388,25 +577,4 @@ def _mark_file(
         WHERE id = ?
         """,
         (status, error, symbols, imports, duration_ms, content_hash, file_id),
-    )
-
-
-def _write_run_progress(
-    connection: sqlite3.Connection, run_id: int, stats: IntelligenceStats
-) -> None:
-    connection.execute(
-        """
-        UPDATE index_runs
-        SET files_parsed = ?, files_parse_failed = ?, symbols_extracted = ?,
-            imports_extracted = ?, dependencies_resolved = ?
-        WHERE id = ?
-        """,
-        (
-            stats.files_parsed,
-            stats.files_failed,
-            stats.symbols,
-            stats.imports,
-            stats.dependencies_resolved,
-            run_id,
-        ),
     )

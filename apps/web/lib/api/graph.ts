@@ -366,9 +366,15 @@ export async function fetchGraphStatistics(repoId: number): Promise<GraphStatist
 export async function fetchGraphNode(
   repoId: number,
   fileId: number,
+  options: { generation?: number | null } = {},
 ): Promise<GraphNodeDetails> {
+  const query = new URLSearchParams();
+  if (options.generation !== undefined && options.generation !== null) {
+    query.set("generation", String(options.generation));
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : "";
   const payload = asRecord(
-    await apiFetch<unknown>(`/api/v1/repos/${repoId}/graph/nodes/${fileId}`),
+    await apiFetch<unknown>(`/api/v1/repos/${repoId}/graph/nodes/${fileId}${suffix}`),
     "graph node details",
   );
   const node = asRecord(payload.node, "graph node");
@@ -417,13 +423,22 @@ export async function searchGraphNodes(
 export async function fetchNeighborhood(
   repoId: number,
   fileId: number,
-  options: { depth?: number; direction?: "both" | "inbound" | "outbound"; maxNodes?: number; maxEdges?: number } = {},
+  options: {
+    depth?: number;
+    direction?: "both" | "inbound" | "outbound";
+    maxNodes?: number;
+    maxEdges?: number;
+    generation?: number | null;
+  } = {},
 ): Promise<GraphNeighborhood> {
   const params = new URLSearchParams({
     file_id: String(fileId),
     depth: String(options.depth ?? 1),
     direction: options.direction ?? "both",
   });
+  if (options.generation !== undefined && options.generation !== null) {
+    params.set("generation", String(options.generation));
+  }
   if (options.maxNodes !== undefined) {
     params.set("max_nodes", String(options.maxNodes));
   }
