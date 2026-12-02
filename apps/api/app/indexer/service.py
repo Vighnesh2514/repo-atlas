@@ -14,10 +14,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from pathlib import Path
 
@@ -64,6 +66,11 @@ _CONFIG_KEY = "resolver_config:{repo_id}"
 _lock = threading.Lock()
 _active_repositories: set[int] = set()
 _cancellations: dict[int, ScanCancellation] = {}
+
+# Hashing is I/O-bound (open/read per file), so a small thread pool helps on
+# large trees without saturating the machine. SHA-256 semantics are unchanged.
+_HASH_WORKERS = min(8, max(1, os.cpu_count() or 1))
+_HASH_MIN_BATCH = 32
 
 
 class ScanInProgress(AppError):
@@ -310,7 +317,6 @@ def _scan(
     )
     stats = ScanStats()
     files: dict[str, ScannedFile] = {}
-    hashes: dict[str, str | None] = {}
     directories: list[ScannedDirectory] = []
     discovered_at = time.monotonic()
 
@@ -323,13 +329,10 @@ def _scan(
         else:
             assert isinstance(payload, list)
             for scanned_file in payload:
-                # Checkpoint before hashing each file.
-                cancellation.check()
-                observation = observe_file(scanned_file.rel_path, root / scanned_file.rel_path)
                 files[scanned_file.rel_path] = scanned_file
-                hashes[scanned_file.rel_path] = observation.content_hash
 
     cancellation.check()
+    hashes = _hash_discovered_files(root, files, cancellation)
     hashed_at = time.monotonic()
 
     previous = {
@@ -481,6 +484,40 @@ def _scan(
     )
 
 
+def _hash_discovered_files(
+    root: Path,
+    files: dict[str, ScannedFile],
+    cancellation: ScanCancellation,
+) -> dict[str, str | None]:
+    """Hash every discovered file, sequentially for small trees and pooled otherwise.
+
+    ``observe_file`` still reads every byte and computes SHA-256; only the
+    scheduling changes, so same-size and restored-mtime edits remain detected.
+    """
+
+    def observe(rel_path: str) -> ObservedFile:
+        cancellation.check()
+        return observe_file(rel_path, root / rel_path)
+
+    if len(files) < _HASH_MIN_BATCH or _HASH_WORKERS == 1:
+        return {rel_path: observe(rel_path).content_hash for rel_path in files}
+
+    hashes: dict[str, str | None] = {}
+    executor = ThreadPoolExecutor(max_workers=_HASH_WORKERS)
+    try:
+        futures = {
+            executor.submit(observe, rel_path): rel_path for rel_path in files
+        }
+        for future in as_completed(futures):
+            cancellation.check()
+            hashes[futures[future]] = future.result().content_hash
+    except BaseException:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    executor.shutdown(wait=True)
+    return hashes
+
+
 def _resolve_plan(
     plan: ChangePlan,
     hashes: dict[str, str | None],
@@ -608,6 +645,12 @@ def _stage_unchanged_importers(
     if not declarations:
         return
     resolver = ImportResolver(root, known_paths)
+    # Build the canonical path set once for the whole scan. Constructing a
+    # PathImportTargets per importer re-normalised every path each time and was
+    # the dominant cost of file-set re-resolution.
+    from app.indexer.intelligence import PathImportTargets
+
+    targets = PathImportTargets(known_paths)
     for _file_id, (rel_path, language, imports) in declarations.items():
         stage_import_edges(
             staged,
@@ -617,6 +660,7 @@ def _stage_unchanged_importers(
             imports=imports,
             resolver=resolver,
             known_paths=list(known_paths),
+            targets=targets,
         )
 
 

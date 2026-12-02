@@ -683,6 +683,32 @@ hashing dominates unchanged scans (~2.1 s of 2.25 s); (2) importer re-resolution
 file-set or resolver-config change (staging rises from ~0.02–0.12 s to 5.4–6.0 s); (3) filename
 `LIKE` search is slower than symbol and FTS search on this fixture.
 
+### 5.2 Phase 9.4 optimizations
+
+Two measured bottlenecks were addressed without changing the architecture:
+
+1. **File hashing** runs in a bounded thread pool (`min(8, CPU count)`; sequential below 32 files). Every file is still opened and SHA-256 hashed over its raw bytes, so same-size content edits and edits with restored timestamps remain detected.
+2. **Importer re-resolution** now builds one `PathImportTargets` per scan and creates the staging edge-reference table once per targets instance, instead of re-normalising the entire path set for every importer. On the large fixture that removed roughly 2,000 × 2,135 redundant path normalisations and ~2,000 DDL calls.
+
+Large fixture (2,135 files), three repetitions each, same machine and warm fixture cache, runs executed back-to-back. The machine was more loaded than during the Phase 9.3 audit, so absolute values differ; compare only the two columns:
+
+| Scenario | Before (median) | After (median) | Change |
+| --- | --- | --- | --- |
+| Initial scan | 13.69 s | 13.33 s | −3% (parsing/publication dominated) |
+| Unchanged rescan | 3.25 s | 2.23 s | −31% |
+| 50 modified files | 5.52 s | 3.10 s | −44% |
+| 20 new files | 14.35 s | 2.78 s | −81% |
+| 10 deleted files | 13.22 s | 3.24 s | −76% |
+| 5 renamed files | 10.52 s | 2.98 s | −72% |
+| Resolver configuration change | 9.20 s | 2.80 s | −70% |
+| Truncated scan | 0.196 s | 0.241 s | run-to-run noise |
+
+Phase timings confirm the cause: unchanged-scan hashing fell from 3.08 s to 1.85 s; staging for file-set changes fell from 5.3–6.6 s to 0.4–0.5 s. A micro-profile measured 2,135 sequential hashes at 2.61 s versus 1.48 s with eight threads, and `PathImportTargets` construction at 5.2 ms (≈10.5 s across ~2,000 importers) before the reuse fix. Graph and search code were not modified; their medians varied with machine load (for example filename search 52 ms before, 53 ms after) and are neither an improvement nor a regression.
+
+**Filename search investigation:** the SQL itself takes ~0.5–0.8 ms and already uses the `(repo_id, name)` index for the repository filter; the leading-wildcard `LIKE` cannot use a name index. The remaining ~25–50 ms is snippet materialisation, which reads up to 20 lines from each of the 20 returned files. No query or index change reduces that without changing response content, so it was left unchanged.
+
+**Remaining bottlenecks:** initial scans are dominated by Tree-sitter parsing and the FTS-triggered chunk inserts during publication; filename result snippets are dominated by per-file reads. Both are correct by design and were not optimised in this phase.
+
 Memory guards: stream directory scans; never load a whole repo into memory; cap file size at 1 MB
 by default; cap graph responses at 500 nodes (default 150) with a "narrow your filters" state; cap
 search pages at 50 results, FTS merge fetches at 200 per mode and context candidates at 60 after

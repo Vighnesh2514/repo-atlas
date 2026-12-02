@@ -672,7 +672,9 @@ deletes any `repo-*-run-*.staging.db*` files left by a process that stopped mid-
 `app/indexer/change_detection.py` classifies files without touching the database:
 
 - Every readable discovered file is hashed with SHA-256 over its raw bytes (`hash_file` streams in
-  1 MiB chunks; `hash_source` produces the same digest).
+  1 MiB chunks; `hash_source` produces the same digest). Hashing runs sequentially for small trees
+  and in a bounded thread pool (up to 8 workers) otherwise; the digest and error handling are
+  identical in both modes.
 - Equality is decided only by content hash. Size and modification time are never proof of equality.
 - New = observed path not in the published snapshot. Modified = observed hash differs from the
   stored hash. Unchanged = equal hashes. Deleted = published path not observed this scan.
@@ -695,7 +697,9 @@ main-database ids; symbol parents use staging-local indexes.
 
 When the file set changes, or a resolver-configuration file changes, import edges for unchanged
 importers are replayed from the declarations stored in the published `edges` table and resolved
-against the final path set. Source is not read or parsed for unchanged files. The resolver reads
+against the final path set. Source is not read or parsed for unchanged files. The canonical path set
+is built once per scan and reused for every importer, and the staging edge-reference table is
+created once per targets instance rather than once per importer. The resolver reads
 `tsconfig.json`/`jsconfig.json` per importer directory; hashes of those files are stored in
 `settings` under `resolver_config:{repo_id}` and any difference triggers the same re-resolution.
 

@@ -158,6 +158,7 @@ class PathImportTargets:
         canonical = tuple(canonical_relative_path(path) for path in known_paths)
         self._ordered = canonical
         self._paths = frozenset(canonical)
+        self._reference_table_ready = False
         if len(self._paths) != len(canonical):
             raise ValueError("Repository paths are not unique after normalisation.")
 
@@ -170,7 +171,11 @@ class PathImportTargets:
     def store(self, connection: sqlite3.Connection, edges: list[_EdgeDraft]) -> None:
         if not edges:
             return
-        ensure_path_reference_table(connection)
+        if not self._reference_table_ready:
+            # One DDL per scan targets object, not per importer. The same
+            # staging connection is used for the life of the object.
+            ensure_path_reference_table(connection)
+            self._reference_table_ready = True
         for edge in edges:
             cursor = connection.execute(_EDGE_INSERT_SQL, _edge_values(edge, None))
             connection.execute(

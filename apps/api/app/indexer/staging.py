@@ -85,6 +85,7 @@ def stage_import_edges(
     imports: list,
     resolver,
     known_paths: list[str],
+    targets=None,
 ) -> None:
     """Stage the import edges of a file that is *not* itself being staged.
 
@@ -96,6 +97,8 @@ def stage_import_edges(
     """
     from app.indexer.intelligence import PathImportTargets, insert_import_edges
 
+    if targets is None:
+        targets = PathImportTargets(known_paths)
     insert_import_edges(
         connection,
         repo_id=repo_id,
@@ -104,7 +107,7 @@ def stage_import_edges(
         language=language,
         imports=imports,
         resolver=resolver,
-        targets=PathImportTargets(known_paths),
+        targets=targets,
     )
 
 
