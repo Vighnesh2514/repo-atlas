@@ -14,6 +14,7 @@ from app.ai.providers.mock import MockProvider, MockReply
 from app.core.config import Settings
 from app.main import create_app
 from tests.helpers import import_and_scan
+from tests.test_incremental_indexing import rescan
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -150,6 +151,62 @@ def test_preview_does_not_call_provider_and_shows_exact_context(
     assert fingerprint.startswith("sha256:")
     assert "api_key" not in preview_body
     assert "base_url" not in preview_body
+
+
+def test_call_question_includes_structural_call_facts(ai_client) -> None:
+    client, _, repo, root = ai_client
+    write(
+        root,
+        "caller.py",
+        "from app import calculate_total\n\n\ndef use(items):\n    return calculate_total(items)\n",
+    )
+    rescan(client, repo["id"])
+
+    preview_body = preview(client, repo["id"], "who calls calculate_total?")
+    facts = " ".join(preview_body["structural_facts"])
+
+    assert "Static call edges into calculate_total from:" in facts
+    assert "caller.py" in facts
+
+
+def test_test_impact_question_includes_structural_test_facts(ai_client) -> None:
+    client, _, repo, root = ai_client
+    write(
+        root,
+        "tests/test_app.py",
+        "from app import calculate_total\n\n\ndef test_total():\n    assert calculate_total([{'price': 1}]) == 1\n",
+    )
+    rescan(client, repo["id"])
+
+    preview_body = preview(client, repo["id"], "which tests exercise calculate_total?")
+    facts = " ".join(preview_body["structural_facts"])
+
+    assert "Potentially affected tests for calculate_total:" in facts
+    assert "test_total" in facts
+    assert "tests/test_app.py" in facts
+
+
+def test_coverage_question_includes_structural_coverage_facts(ai_client) -> None:
+    client, _, repo, _root = ai_client
+    xml = (
+        '<?xml version="1.0"?><coverage><packages><package><classes>'
+        '<class filename="app.py"><lines>'
+        '<line number="4" hits="1"/><line number="5" hits="0"/>'
+        '<line number="8" hits="1"/><line number="9" hits="1"/>'
+        "</lines></class></classes></package></packages></coverage>"
+    )
+    imported = client.post(
+        f"/api/v1/repos/{repo['id']}/coverage/import",
+        json={"format": "coverage_xml", "content": xml, "confirm": True},
+    )
+    assert imported.status_code == 200, imported.text
+
+    preview_body = preview(client, repo["id"], "what is the runtime coverage for calculate_total?")
+    facts = " ".join(preview_body["structural_facts"])
+
+    assert "Active coverage report" in facts
+    assert "Runtime coverage for calculate_total:" in facts
+    assert "aggregate" in " ".join(preview_body["limitations"]).lower()
 
 
 def test_ask_requires_consent_and_never_calls_provider(

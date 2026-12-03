@@ -9,6 +9,38 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 _INTENTS = {
+    "coverage": (
+        "coverage report",
+        "runtime coverage",
+        "uncovered lines",
+        "coverage evidence",
+        "coverage current",
+        "stale coverage",
+        "no runtime coverage",
+        "line coverage",
+    ),
+    "test_impact": (
+        "which tests",
+        "test impact",
+        "tests should",
+        "run after",
+        "test coverage",
+        "affected tests",
+        "uncovered",
+        "tests exercise",
+        "tests could",
+    ),
+    "call_graph": (
+        "who calls",
+        "caller",
+        "callee",
+        "call graph",
+        "calls this",
+        "called by",
+        "invokes",
+        "invoked by",
+        "function call",
+    ),
     "change_impact": (
         "what could break",
         "what breaks",
@@ -125,6 +157,9 @@ def classify_question(
     for name, triggers in _INTENTS.items():
         if any(trigger in folded for trigger in triggers):
             graph_modes = {
+                "coverage": ("none", False),
+                "test_impact": ("none", False),
+                "call_graph": ("statistics", True),
                 "change_impact": ("incoming", True),
                 "dependency_analysis": ("both", True),
                 "architecture": ("statistics", True),
@@ -183,5 +218,17 @@ def intent_limitations(intent: QuestionIntent) -> list[str]:
     if intent.name in {"dependency_analysis", "change_impact"}:
         limitations.append(
             "Import edges are static declarations, not verified runtime calls."
+        )
+    if intent.name in {"call_graph", "change_impact"}:
+        limitations.append(
+            "Function call facts are static and exclude unresolved, dynamic and external calls."
+        )
+    if intent.name in {"test_impact", "change_impact"}:
+        limitations.append(
+            "Test relationships are potential static coverage, not runtime execution or guaranteed failures."
+        )
+    if intent.name in {"coverage", "change_impact", "test_impact"}:
+        limitations.append(
+            "Aggregate coverage evidence does not identify which individual test executed a function, and line coverage does not prove assertion or behavioural correctness."
         )
     return limitations

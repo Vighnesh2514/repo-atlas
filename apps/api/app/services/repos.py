@@ -173,6 +173,9 @@ def delete_repository(connection: sqlite3.Connection, repo_id: int) -> None:
     connection.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
     connection.commit()
     invalidate_repository(repo_id)
+    from app.analysis.test_impact import invalidate_test_catalog
+
+    invalidate_test_catalog(repo_id)
     clear_repository_reports(repo_id)
 
 

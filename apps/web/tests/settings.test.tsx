@@ -71,7 +71,7 @@ describe("SettingsView", () => {
 
     expect(await screen.findByText(/RepoAtlas API v0\.1\.0/)).toBeInTheDocument();
     expect(await screen.findByText(/mock \/ mock-model/)).toBeInTheDocument();
-    expect(screen.getByText("Phase 8.4 · Complete")).toBeInTheDocument();
+    expect(screen.getByText("v1.0")).toBeInTheDocument();
     expect(screen.getByText(/Repository indexing, parsing and dependency analysis run locally/)).toBeInTheDocument();
     expect(screen.getByText(/AI is disabled by default/)).toBeInTheDocument();
     expect(screen.getByText(/Review reports are short-lived/)).toBeInTheDocument();

@@ -21,6 +21,22 @@ export function formatCount(value: number): string {
   return Number.isFinite(value) ? value.toLocaleString() : "—";
 }
 
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return "—";
+  }
+  if (seconds < 60) {
+    return `${Math.floor(seconds)}s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  const remainder = Math.floor(seconds % 60);
+  if (minutes < 60) {
+    return `${minutes}m ${remainder.toString().padStart(2, "0")}s`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${(minutes % 60).toString().padStart(2, "0")}m`;
+}
+
 export function formatDateTime(iso: string | null): string {
   if (!iso) {
     return "Never";

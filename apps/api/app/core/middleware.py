@@ -25,6 +25,9 @@ _API_CONTENT_SECURITY_POLICY = (
     "form-action 'none'; frame-ancestors 'none'"
 )
 MAX_API_REQUEST_BODY_BYTES = 1_048_576
+# Coverage reports are text documents; allow a larger bounded body only on the
+# explicit preview/import routes. All other API bodies keep the 1 MiB cap.
+MAX_COVERAGE_REQUEST_BODY_BYTES = 6_000_000
 
 
 def _origin_key(value: str) -> tuple[str, str, int] | None:
@@ -154,6 +157,12 @@ class RequestBodyLimitMiddleware:
         if scope["type"] != "http" or not scope.get("path", "").startswith("/api/v1/"):
             await self.app(scope, receive, send)
             return
+        path = scope.get("path", "")
+        limit = self.max_bytes
+        if self.max_bytes == MAX_API_REQUEST_BODY_BYTES and path.endswith(
+            ("/coverage/import", "/coverage/preview")
+        ):
+            limit = MAX_COVERAGE_REQUEST_BODY_BYTES
 
         content_lengths = [
             value for key, value in scope.get("headers", [])
@@ -174,10 +183,10 @@ class RequestBodyLimitMiddleware:
                 return
             normalized_length = declared.lstrip("0") or "0"
             if (
-                len(normalized_length) > len(str(self.max_bytes))
-                or int(normalized_length) > self.max_bytes
+                len(normalized_length) > len(str(limit))
+                or int(normalized_length) > limit
             ):
-                await self._too_large(scope, receive, send)
+                await self._too_large(scope, receive, send, limit)
                 return
             declared_length = int(normalized_length)
 
@@ -212,8 +221,8 @@ class RequestBodyLimitMiddleware:
                 await self._bad_request(scope, receive, send)
                 return
             received_bytes += len(body)
-            if received_bytes > self.max_bytes:
-                await self._too_large(scope, receive, send)
+            if received_bytes > limit:
+                await self._too_large(scope, receive, send, limit)
                 return
             body_buffer.extend(body)
             if not more_body:
@@ -247,12 +256,12 @@ class RequestBodyLimitMiddleware:
         )
         await response(scope, receive, send)
 
-    async def _too_large(self, scope, receive, send):
+    async def _too_large(self, scope, receive, send, limit: int):
         response = JSONResponse(
             {
                 "error": {
                     "code": "request_too_large",
-                    "message": f"Request body exceeds the {self.max_bytes}-byte limit.",
+                    "message": f"Request body exceeds the {limit}-byte limit.",
                 }
             },
             status_code=413,

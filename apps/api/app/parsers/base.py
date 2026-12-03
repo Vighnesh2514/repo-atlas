@@ -13,6 +13,7 @@ from typing import Protocol
 MAX_SIGNATURE_CHARS = 200
 MAX_DOC_CHARS = 2_000
 MAX_PARAMETERS = 64
+MAX_CALL_TEXT_CHARS = 200
 
 
 @dataclass(slots=True)
@@ -46,10 +47,30 @@ class ParsedImport:
 
 
 @dataclass(slots=True)
+class ParsedCall:
+    """One syntactic call site, before repository-level resolution.
+
+    ``caller_index`` points at the enclosing symbol in ``ParseResult.symbols``.
+    Module-level calls keep ``None`` and are not turned into call edges because
+    they have no function caller. ``callee_text`` is the source spelling (for
+    example ``self.find``); ``callee_name`` is the final identifier.
+    """
+
+    callee_name: str
+    callee_text: str
+    qualifier: str | None
+    call_type: str
+    line: int
+    col: int
+    caller_index: int | None
+
+
+@dataclass(slots=True)
 class ParseResult:
     language: str
     symbols: list[ParsedSymbol] = field(default_factory=list)
     imports: list[ParsedImport] = field(default_factory=list)
+    calls: list[ParsedCall] = field(default_factory=list)
     has_syntax_errors: bool = False
     error: str | None = None
 

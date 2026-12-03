@@ -75,7 +75,8 @@ def db_counts(connection, repo_id: int, run_id: int) -> dict[str, int]:
         ),
         "resolved": int(
             connection.execute(
-                "SELECT COUNT(*) FROM edges WHERE repo_id = ? AND status = 'resolved'",
+                "SELECT COUNT(*) FROM edges WHERE repo_id = ? "
+                "AND kind IN ('imports','re_exports') AND status = 'resolved'",
                 (repo_id,),
             ).fetchone()[0]
         ),

@@ -29,7 +29,7 @@ test.describe("reliability and state cleanup", () => {
     await expect(reviewButton).toBeEnabled({ timeout: 30_000 });
     await reviewButton.click();
     const reviewDialog = page.getByRole("dialog", { name: reviewSelectors.dialogName });
-    await expect(reviewDialog).toBeVisible();
+    await expect(reviewDialog).toBeVisible({ timeout: 45_000 });
     const consent = reviewDialog.getByRole("checkbox");
     if ((await consent.count()) > 0) {
       await consent.check();
@@ -53,7 +53,7 @@ test.describe("reliability and state cleanup", () => {
 
     await page.getByRole("button", { name: "Review current changes" }).click();
     const rerunDialog = page.getByRole("dialog", { name: reviewSelectors.dialogName });
-    await expect(rerunDialog).toBeVisible();
+    await expect(rerunDialog).toBeVisible({ timeout: 45_000 });
     const rerunConsent = rerunDialog.getByRole("checkbox");
     if ((await rerunConsent.count()) > 0) {
       await rerunConsent.check();

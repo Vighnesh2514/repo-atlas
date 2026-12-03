@@ -73,7 +73,11 @@ test.describe.serial("complete user workflow", () => {
     await expect(page.getByText("Read-only")).toBeVisible();
 
     await page.getByRole("tab", { name: explorerSelectors.symbolsTab, exact: true }).click();
-    await expect(page.getByText(fixture.markers.symbol, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", {
+        name: new RegExp(`fn\\s+${fixture.markers.symbol}\\b`),
+      }),
+    ).toBeVisible();
 
     await page.getByRole("tab", { name: explorerSelectors.filesTab, exact: true }).click();
     await page.getByLabel(explorerSelectors.fileSearch).fill("core.py");

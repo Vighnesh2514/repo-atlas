@@ -401,6 +401,69 @@ function FindingCard({ finding, repoId }: { finding: ReviewFinding; repoId: numb
   );
 }
 
+function reviewStorageKey(repoId: number): string {
+  return `repoatlas.review-result.${repoId}`;
+}
+
+function statusFingerprint(status: GitStatus | null): string {
+  if (!status) return "unavailable";
+  return JSON.stringify({
+    head: status.head,
+    branch: status.branch,
+    dirty: status.dirty,
+    staged: status.staged_count,
+    unstaged: status.unstaged_count,
+    untracked: status.untracked_count,
+    conflicted: status.conflicted_count,
+  });
+}
+
+function loadStoredReview(
+  repoId: number,
+): { result: ReviewResult; fingerprint: string; scope: ReviewScope } | null {
+  try {
+    const raw = sessionStorage.getItem(reviewStorageKey(repoId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      result?: ReviewResult;
+      fingerprint?: string;
+      scope?: ReviewScope;
+    };
+    if (!parsed.result || typeof parsed.fingerprint !== "string") return null;
+    return {
+      result: parsed.result,
+      fingerprint: parsed.fingerprint,
+      scope: parsed.scope === "staged" || parsed.scope === "unstaged" ? parsed.scope : "working",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function storeReview(
+  repoId: number,
+  result: ReviewResult,
+  fingerprint: string,
+  scope: ReviewScope,
+): void {
+  try {
+    sessionStorage.setItem(
+      reviewStorageKey(repoId),
+      JSON.stringify({ result, fingerprint, scope }),
+    );
+  } catch {
+    // Session storage can be unavailable; the live result still works.
+  }
+}
+
+export function clearStoredReview(repoId: number): void {
+  try {
+    sessionStorage.removeItem(reviewStorageKey(repoId));
+  } catch {
+    // Ignore unavailable session storage.
+  }
+}
+
 export function ReviewPanel({
   repoId,
   status,
@@ -418,10 +481,34 @@ export function ReviewPanel({
   const [reviewing, setReviewing] = useState(false);
   const [result, setResult] = useState<ReviewResult | null>(null);
   const [resultVersion, setResultVersion] = useState<number | null>(null);
+  const [restoredFingerprint, setRestoredFingerprint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<ReviewReportFormat | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const request = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (repoId === null) {
+        setResult(null);
+        setResultVersion(null);
+        setRestoredFingerprint(null);
+        return;
+      }
+      const stored = loadStoredReview(repoId);
+      if (stored) {
+        setResult(stored.result);
+        setResultVersion(null);
+        setRestoredFingerprint(stored.fingerprint);
+        setScope(stored.scope);
+      } else {
+        setResult(null);
+        setResultVersion(null);
+        setRestoredFingerprint(null);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [repoId]);
 
   useEffect(() => {
     if (repoId === null) return;
@@ -478,6 +565,8 @@ export function ReviewPanel({
         const value = await executeReview(repoId, scope, preview.payload_hash);
         setResult(value);
         setResultVersion(dataVersion);
+        setRestoredFingerprint(null);
+        storeReview(repoId, value, statusFingerprint(status), scope);
         setPreview(null);
       } catch (caught) {
         setError(friendlyError(caught));
@@ -485,8 +574,14 @@ export function ReviewPanel({
         setReviewing(false);
       }
     },
-    [dataVersion, preview, repoId, reviewing, scope],
+    [dataVersion, preview, repoId, reviewing, scope, status],
   );
+
+  const currentFingerprint = useMemo(() => statusFingerprint(status), [status]);
+  const resultIsStale =
+    result !== null &&
+    ((resultVersion !== null && resultVersion !== dataVersion) ||
+      (restoredFingerprint !== null && restoredFingerprint !== currentFingerprint));
 
   const grouped = useMemo(() => {
     const groups = new Map<FindingSeverity, ReviewFinding[]>();
@@ -629,7 +724,7 @@ export function ReviewPanel({
         </div>
       ) : (
         <div className="space-y-4 p-4">
-          {resultVersion !== dataVersion ? (
+          {resultIsStale ? (
             <div
               role="status"
               className="flex flex-wrap items-center gap-2 rounded-panel border border-warn/30 bg-warn/10 px-3.5 py-2.5 text-[11px] text-warn"

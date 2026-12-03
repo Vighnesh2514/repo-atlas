@@ -242,6 +242,13 @@ export function AssistantView() {
     try {
       setStatus(await revokeAIConsent(repoId));
       setActionError(null);
+      try {
+        sessionStorage.removeItem(`repoatlas.review-result.${repoId}`);
+      } catch {
+        // Session storage may be unavailable.
+      }
+      setMessages([]);
+      setPending(null);
     } catch (caught) {
       setActionError(errorMessage(caught));
     }

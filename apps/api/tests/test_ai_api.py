@@ -103,12 +103,26 @@ def test_consent_can_be_granted_and_revoked(
 
         assert status(client, repo["id"])["consent_current"] is True
 
+        from app.ai.review_report_store import get_report, register_report
+        from app.core.errors import AppError
+
+        report_id = register_report(
+            repo["id"],
+            {"status": "no_findings", "findings": [], "citations": []},
+            {"evidence": []},
+            root_path=str(tmp_path),
+        )
+        assert report_id is not None
+        assert get_report(repo["id"], report_id).report_id == report_id
+
         revoked = client.delete(f"/api/v1/repos/{repo['id']}/ai/consent")
         assert revoked.status_code == 200
         body = revoked.json()
         assert body["consented"] is False
         assert body["consent_current"] is False
         assert body["consent_required"] is True
+        with pytest.raises(AppError):
+            get_report(repo["id"], report_id)
 
 
 def test_consent_requires_explicit_acknowledgement(

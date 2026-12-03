@@ -151,6 +151,11 @@ def revoke_consent(connection: sqlite3.Connection, repo_id: int) -> None:
     _ensure_repository(connection, repo_id)
     connection.execute("DELETE FROM settings WHERE key = ?", (consent_key(repo_id),))
     connection.commit()
+    # Source-derived review snapshots are no longer retained after consent is
+    # revoked. The browser clears its session copy after this call succeeds.
+    from app.ai.review_report_store import clear_repository_reports
+
+    clear_repository_reports(repo_id)
 
 
 def delete_consent(connection: sqlite3.Connection, repo_id: int) -> None:

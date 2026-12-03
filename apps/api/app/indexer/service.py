@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.analysis.resolver import ImportResolver
@@ -34,6 +35,8 @@ from app.indexer.change_detection import (
     observe_file,
     plan_changes,
 )
+from app.indexer import calls as call_graph
+from app.indexer import progress as scan_progress
 from app.indexer.cancellation import (
     CancellationOutcome,
     ScanCancellation,
@@ -112,11 +115,19 @@ def request_cancellation(repo_id: int, run_id: int) -> CancellationOutcome:
             return CancellationOutcome.NO_ACTIVE_SCAN
         if token.run_id != run_id:
             return CancellationOutcome.STALE_RUN
-        return token.request()
+        outcome = token.request()
+    if outcome is CancellationOutcome.ACCEPTED:
+        scan_progress.mark_cancellation_requested(repo_id, run_id)
+    return outcome
 
 
-def start_scan(repo_id: int, settings: Settings) -> int:
-    """Create a run row and start the worker. Returns the run id."""
+def start_scan(repo_id: int, settings: Settings, *, test_delay_ms: int = 0) -> int:
+    """Create a run row and start the worker. Returns the run id.
+
+    ``test_delay_ms`` is a browser-E2E hook only. It is honored exclusively when
+    ``settings.environment == "test"`` and the caller (the API route) has
+    already validated the request parameter; it never affects production scans.
+    """
     with closing(connect(settings.database_path)) as connection:
         repo = connection.execute("SELECT id FROM repos WHERE id = ?", (repo_id,)).fetchone()
         if repo is None:
@@ -149,7 +160,7 @@ def start_scan(repo_id: int, settings: Settings) -> int:
 
     worker = threading.Thread(
         target=_worker,
-        args=(repo_id, run_id, settings, cancellation),
+        args=(repo_id, run_id, settings, cancellation, test_delay_ms),
         name=f"repo-atlas-scan-{repo_id}",
         daemon=True,
     )
@@ -161,6 +172,74 @@ def start_scan(repo_id: int, settings: Settings) -> int:
     return run_id
 
 
+def scan_progress_payload(
+    connection: sqlite3.Connection, repo_id: int
+) -> dict[str, object] | None:
+    """Live progress for a repository, or the latest run's terminal progress.
+
+    Live state is in memory. After a restart it is gone, so the latest
+    ``index_runs`` row (already reconciled to failed/completed/cancelled) is the
+    authoritative terminal snapshot.
+    """
+    live = scan_progress.live_payload(repo_id)
+    if live is not None:
+        return live
+
+    row = connection.execute(
+        "SELECT * FROM index_runs WHERE repo_id = ? ORDER BY id DESC LIMIT 1",
+        (repo_id,),
+    ).fetchone()
+    if row is None:
+        return None
+
+    status = str(row["status"])
+    terminal = status in {"completed", "failed", "cancelled"}
+    phase = status if terminal else "queued"
+    failed = status == "failed"
+    return {
+        "repo_id": repo_id,
+        "run_id": int(row["id"]),
+        "status": status,
+        "phase": phase,
+        "phase_label": scan_progress.PHASE_LABELS.get(phase, phase),
+        "started_at": row["started_at"],
+        "elapsed_seconds": _run_elapsed_seconds(row),
+        "files_discovered": int(row["files_seen"]),
+        "files_hashed": None,
+        "files_staged": None,
+        "files_parsed": int(row["files_parsed"]),
+        "files_parse_failed": int(row["files_parse_failed"]),
+        "symbols_extracted": int(row["symbols_extracted"]),
+        "imports_extracted": int(row["imports_extracted"]),
+        "dependencies_resolved": int(row["dependencies_resolved"]),
+        "cancellation_requested": status == "cancelled",
+        "publication_started": status == "completed",
+        "error_code": "scan_failed" if failed else None,
+        "error_message": (
+            "The scan failed. Your previous index is still available."
+            if failed
+            else None
+        ),
+    }
+
+
+def _run_elapsed_seconds(row: sqlite3.Row) -> float | None:
+    started = row["started_at"]
+    if not started:
+        return None
+    try:
+        start = datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+        finished = row["finished_at"]
+        end = (
+            datetime.fromisoformat(str(finished).replace("Z", "+00:00"))
+            if finished
+            else datetime.now(timezone.utc)
+        )
+    except (TypeError, ValueError):
+        return None
+    return round(max(0.0, (end - start).total_seconds()), 2)
+
+
 def _forget_scan(repo_id: int, cancellation: ScanCancellation) -> None:
     cancellation.finish()
     with _lock:
@@ -168,11 +247,38 @@ def _forget_scan(repo_id: int, cancellation: ScanCancellation) -> None:
         _cancellations.pop(repo_id, None)
 
 
+def _apply_test_delay(
+    settings: Settings, delay_ms: int, cancellation: ScanCancellation
+) -> None:
+    """Pause before discovery for browser E2E cancellation coverage only.
+
+    The delay is interruptible: each 50 ms slice checks the cancellation token,
+    so a request accepted during the pause stops the worker immediately. Outside
+    the ``test`` environment this is a no-op even if a caller passes a value.
+    """
+    if settings.environment != "test" or delay_ms <= 0:
+        return
+    deadline = time.monotonic() + min(delay_ms, 15_000) / 1000
+    while True:
+        cancellation.check()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.05, remaining))
+
+
 def _worker(
-    repo_id: int, run_id: int, settings: Settings, cancellation: ScanCancellation
+    repo_id: int,
+    run_id: int,
+    settings: Settings,
+    cancellation: ScanCancellation,
+    test_delay_ms: int = 0,
 ) -> None:
     try:
-        _run_scan(repo_id, run_id, settings, cancellation)
+        if test_delay_ms > 0:
+            _run_scan(repo_id, run_id, settings, cancellation, test_delay_ms)
+        else:
+            _run_scan(repo_id, run_id, settings, cancellation)
     except Exception as exc:  # pragma: no cover - exercised through failure paths
         logger.error(
             "scan_failed",
@@ -193,6 +299,7 @@ def _run_scan(
     run_id: int,
     settings: Settings,
     cancellation: ScanCancellation,
+    test_delay_ms: int = 0,
 ) -> None:
     with closing(connect(settings.database_path)) as connection:
         repo = connection.execute(
@@ -212,8 +319,12 @@ def _run_scan(
         )
         connection.execute("UPDATE repos SET status = 'indexing' WHERE id = ?", (repo_id,))
         connection.commit()
+        scan_progress.start(repo_id, run_id)
 
         try:
+            if test_delay_ms > 0:
+                scan_progress.update(repo_id, run_id, phase="discovering")
+                _apply_test_delay(settings, test_delay_ms, cancellation)
             _scan(
                 connection,
                 repo_id=repo_id,
@@ -227,6 +338,7 @@ def _run_scan(
         except ScanCancelled:
             if connection.in_transaction:
                 connection.rollback()
+            scan_progress.finish(repo_id, run_id, "cancelled")
             try:
                 mark_scan_cancelled(
                     connection,
@@ -256,6 +368,19 @@ def _run_scan(
         except Exception as exc:
             if connection.in_transaction:
                 connection.rollback()
+            error_code = exc.code if isinstance(exc, AppError) else "scan_failed"
+            error_message = (
+                exc.message
+                if isinstance(exc, AppError)
+                else "The scan failed. Your previous index is still available."
+            )
+            scan_progress.finish(
+                repo_id,
+                run_id,
+                "failed",
+                error_code=error_code,
+                error_message=error_message,
+            )
             # Publication may already have committed. The committed snapshot is
             # authoritative: never relabel a completed run as failed or touch a
             # ready repository because a later step failed.
@@ -264,6 +389,7 @@ def _run_scan(
                 repo_id=repo_id,
                 run_id=run_id,
             ):
+                scan_progress.finish(repo_id, run_id, "completed")
                 logger.error(
                     "scan_post_publication_failed",
                     extra={
@@ -319,6 +445,7 @@ def _scan(
     files: dict[str, ScannedFile] = {}
     directories: list[ScannedDirectory] = []
     discovered_at = time.monotonic()
+    scan_progress.update(repo_id, run_id, phase="discovering")
 
     for event, payload in iter_scan(root, limits, stats):
         # Checkpoint between directories and before each file batch.
@@ -332,7 +459,18 @@ def _scan(
                 files[scanned_file.rel_path] = scanned_file
 
     cancellation.check()
-    hashes = _hash_discovered_files(root, files, cancellation)
+    scan_progress.update(
+        repo_id, run_id, phase="hashing", files_discovered=len(files)
+    )
+    hashes = _hash_discovered_files(
+        root,
+        files,
+        cancellation,
+        on_progress=lambda hashed: scan_progress.update(
+            repo_id, run_id, files_hashed=hashed
+        ),
+    )
+    scan_progress.update(repo_id, run_id, phase="classifying")
     hashed_at = time.monotonic()
 
     previous = {
@@ -367,9 +505,13 @@ def _scan(
     connection.commit()
 
     staged_at = time.monotonic()
+    scan_progress.update(repo_id, run_id, phase="staging")
     with staging_database(settings, repo_id, run_id) as staged:
         cancellation.check()
         staged_ids = _stage_files(staged, repo_id, run_id, files, hashes, staged_paths)
+        scan_progress.update(
+            repo_id, run_id, files_staged=len(staged_ids)
+        )
         _stage_directories(
             staged,
             repo_id,
@@ -380,6 +522,7 @@ def _scan(
         )
         staged.commit()
 
+        scan_progress.update(repo_id, run_id, phase="parsing")
         intelligence = run_intelligence(
             staged,
             repo_id,
@@ -389,6 +532,16 @@ def _scan(
             frozenset(staged_ids),
             targets=PathImportTargets(known_paths),
             cancel_check=cancellation.check,
+            progress_callback=lambda stats: scan_progress.update(
+                repo_id,
+                run_id,
+                files_parsed=stats.files_parsed,
+                files_parse_failed=stats.files_failed,
+                symbols_extracted=stats.symbols,
+                imports_extracted=stats.imports,
+                dependencies_resolved=stats.dependencies_resolved,
+            ),
+            collect_calls=True,
         )
         # A failed parse has no derived rows, so it must be retried even if the
         # bytes look unchanged next time (a read error may be transient).
@@ -397,11 +550,56 @@ def _scan(
             (repo_id,),
         )
         cancellation.check()
+        changed_importers: set[str] = set()
         if reresolve:
+            scan_progress.update(repo_id, run_id, phase="resolving_imports")
             _stage_unchanged_importers(
                 staged, connection, repo_id, root, known_paths, unchanged, previous
             )
+            changed_importers = call_graph.changed_import_source_paths(
+                staged, connection, repo_id=repo_id
+            )
+        cancellation.check()
+        refresh_callers = call_graph.affected_caller_paths(
+            connection,
+            repo_id=repo_id,
+            changed_paths=set(staged_paths),
+            deleted_paths=set(deleted),
+            changed_importer_paths=changed_importers,
+        )
+        call_graph.reparse_unchanged_callers(
+            staged,
+            connection,
+            repo_id=repo_id,
+            root=root,
+            paths=refresh_callers,
+            max_bytes=min(settings.max_file_bytes, 1_048_576),
+            cancel_check=cancellation.check,
+        )
+        cancellation.check()
+        call_stats = call_graph.resolve_staged_calls(
+            staged,
+            connection,
+            repo_id=repo_id,
+            root=root,
+            known_paths=known_paths,
+            staged_paths=set(staged_paths),
+            cancel_check=cancellation.check,
+        )
         staged.commit()
+        logger.info(
+            "call_graph_built",
+            extra={
+                "event": "call_graph_built",
+                "repo_id": repo_id,
+                "run_id": run_id,
+                "call_sites": call_stats.call_sites,
+                "resolved": call_stats.resolved,
+                "unresolved": call_stats.unresolved,
+                "ambiguous": call_stats.ambiguous,
+                "refreshed_callers": len(refresh_callers),
+            },
+        )
 
         # Intelligence accumulated these while writing to staging. Publication
         # persists them with the snapshot so the completed run reflects exactly
@@ -420,6 +618,9 @@ def _scan(
         # reported as too_late and the transaction runs to completion.
         if not cancellation.begin_publication():
             raise ScanCancelled()
+        scan_progress.update(
+            repo_id, run_id, phase="publishing", publication_started=True
+        )
         published_at = time.monotonic()
         try:
             result = publish(
@@ -434,6 +635,7 @@ def _scan(
             )
         finally:
             cancellation.finish()
+        scan_progress.finish(repo_id, run_id, "completed")
 
     # Publication has committed. These follow-up writes are best effort: a
     # failure is reported with its own event and never rolls back the snapshot.
@@ -488,6 +690,8 @@ def _hash_discovered_files(
     root: Path,
     files: dict[str, ScannedFile],
     cancellation: ScanCancellation,
+    *,
+    on_progress: Callable[[int], None] | None = None,
 ) -> dict[str, str | None]:
     """Hash every discovered file, sequentially for small trees and pooled otherwise.
 
@@ -500,17 +704,24 @@ def _hash_discovered_files(
         return observe_file(rel_path, root / rel_path)
 
     if len(files) < _HASH_MIN_BATCH or _HASH_WORKERS == 1:
-        return {rel_path: observe(rel_path).content_hash for rel_path in files}
+        hashes: dict[str, str | None] = {}
+        for done, rel_path in enumerate(files, start=1):
+            hashes[rel_path] = observe(rel_path).content_hash
+            if on_progress is not None and done % 32 == 0:
+                on_progress(done)
+        return hashes
 
-    hashes: dict[str, str | None] = {}
+    hashes = {}
     executor = ThreadPoolExecutor(max_workers=_HASH_WORKERS)
     try:
         futures = {
             executor.submit(observe, rel_path): rel_path for rel_path in files
         }
-        for future in as_completed(futures):
+        for done, future in enumerate(as_completed(futures), start=1):
             cancellation.check()
             hashes[futures[future]] = future.result().content_hash
+            if on_progress is not None and done % 32 == 0:
+                on_progress(done)
     except BaseException:
         executor.shutdown(wait=False, cancel_futures=True)
         raise
@@ -634,16 +845,17 @@ def _stage_unchanged_importers(
     known_paths: Sequence[str],
     unchanged: Sequence[str],
     previous: dict[str, sqlite3.Row],
-) -> None:
+) -> list[str]:
     """Re-resolve imports of unchanged files from their stored declarations.
 
     The source is never read or parsed again; only the declarations recorded on
-    their edges are replayed against the new file set.
+    their edges are replayed against the new file set. Returns the paths whose
+    imports were re-staged, so their call sites can also be refreshed.
     """
     file_ids = {int(previous[path]["id"]) for path in unchanged if path in previous}
     declarations = _load_import_declarations(connection, repo_id, file_ids)
     if not declarations:
-        return
+        return []
     resolver = ImportResolver(root, known_paths)
     # Build the canonical path set once for the whole scan. Constructing a
     # PathImportTargets per importer re-normalised every path each time and was
@@ -662,6 +874,7 @@ def _stage_unchanged_importers(
             known_paths=list(known_paths),
             targets=targets,
         )
+    return sorted({info[0] for info in declarations.values()})
 
 
 def _refresh_unchanged_metadata(
@@ -855,7 +1068,7 @@ def _load_import_declarations(
                e.imported_name, e.alias, e.import_type, e.is_type_only, e.line, e.col
         FROM edges e
         JOIN files f ON f.id = e.src_file_id
-        WHERE e.repo_id = ?
+        WHERE e.repo_id = ? AND e.kind IN ('imports', 're_exports')
         ORDER BY e.id
         """,
         (repo_id,),

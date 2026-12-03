@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -277,6 +278,19 @@ def scan_completed_records(caplog: pytest.LogCaptureFixture) -> list[logging.Log
     return [record for record in caplog.records if record.getMessage() == "scan_completed"]
 
 
+def wait_for_scan_completed(
+    caplog: pytest.LogCaptureFixture, timeout: float = 5.0
+) -> list[logging.LogRecord]:
+    """The run row can become terminal just before the follow-up log is emitted."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        records = scan_completed_records(caplog)
+        if records:
+            return records
+        time.sleep(0.02)
+    raise AssertionError("scan_completed was not logged")
+
+
 def test_crash_after_publication_keeps_snapshot_and_recovers_config(
     client: TestClient,
     tmp_path: Path,
@@ -334,7 +348,7 @@ def test_crash_after_publication_keeps_snapshot_and_recovers_config(
     )
     caplog.clear()
     rescan(client, repo_id)
-    completed = scan_completed_records(caplog)
+    completed = wait_for_scan_completed(caplog)
     assert completed and completed[-1].config_changed is True
     assert completed[-1].reresolve_importers is True
     assert int(file_rows(settings, repo_id)["src/a.ts"]["mtime_ns"]) == 1_000_000_000_000_000_000
@@ -343,7 +357,7 @@ def test_crash_after_publication_keeps_snapshot_and_recovers_config(
     # Once stored, the next scan is incremental again.
     caplog.clear()
     rescan(client, repo_id)
-    completed = scan_completed_records(caplog)
+    completed = wait_for_scan_completed(caplog)
     assert completed[-1].config_changed is False
     assert completed[-1].reresolve_importers is False
 

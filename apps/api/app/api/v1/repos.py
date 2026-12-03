@@ -11,7 +11,11 @@ from pydantic import BaseModel, Field
 from app.core.errors import AppError
 from app.db.session import get_db
 from app.indexer.cancellation import CancellationOutcome
-from app.indexer.service import request_cancellation, start_scan
+from app.indexer.service import (
+    request_cancellation,
+    scan_progress_payload,
+    start_scan,
+)
 from app.services import repos as repo_service
 
 router = APIRouter(prefix="/repos", tags=["repositories"])
@@ -91,6 +95,28 @@ class ScanCancelResponse(BaseModel):
     status: Literal["cancelling"]
     repo_id: int
     run_id: int
+
+
+class ScanProgressResponse(BaseModel):
+    repo_id: int
+    run_id: int
+    status: str
+    phase: str
+    phase_label: str
+    started_at: str | None
+    elapsed_seconds: float | None
+    files_discovered: int | None = None
+    files_hashed: int | None = None
+    files_staged: int | None = None
+    files_parsed: int | None = None
+    files_parse_failed: int | None = None
+    symbols_extracted: int | None = None
+    imports_extracted: int | None = None
+    dependencies_resolved: int | None = None
+    cancellation_requested: bool = False
+    publication_started: bool = False
+    error_code: str | None = None
+    error_message: str | None = None
 
 
 class TreeEntryResponse(BaseModel):
@@ -176,8 +202,27 @@ def start_repository_scan(
     connection: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, object]:
     repo_service.get_repository(connection, repo_id)
-    run_id = start_scan(repo_id, request.app.state.settings)
+    run_id = start_scan(
+        repo_id,
+        request.app.state.settings,
+        test_delay_ms=_test_scan_delay_ms(request),
+    )
     return {"run_id": run_id, "status": "queued"}
+
+
+def _test_scan_delay_ms(request: Request) -> int:
+    """Browser-E2E-only pause request; ignored outside the test environment."""
+    if request.app.state.settings.environment != "test":
+        return 0
+    raw = request.query_params.get("test_delay_ms") or request.headers.get(
+        "x-repoatlas-test-scan-delay-ms"
+    )
+    if not raw:
+        return 0
+    try:
+        return max(0, min(15_000, int(raw)))
+    except ValueError:
+        return 0
 
 
 @router.post(
@@ -225,6 +270,26 @@ def cancel_repository_scan(
         code="no_active_scan",
         status_code=409,
     )
+
+
+@router.get(
+    "/{repo_id}/scan/progress",
+    response_model=ScanProgressResponse,
+    summary="Live scan progress",
+)
+def get_repository_scan_progress(
+    repo_id: int,
+    connection: sqlite3.Connection = Depends(get_db),
+) -> dict[str, object]:
+    repo_service.get_repository(connection, repo_id)
+    payload = scan_progress_payload(connection, repo_id)
+    if payload is None:
+        raise AppError(
+            "No scan has been started for this repository.",
+            code="scan_not_found",
+            status_code=404,
+        )
+    return payload
 
 
 @router.get("/{repo_id}/scan", response_model=ScanStatusResponse, include_in_schema=False)

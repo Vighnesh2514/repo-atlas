@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 import app.ai.review as review_module
 from app.ai.providers.mock import MockProvider, MockReply
-from app.ai.review_report import report_filename
+from app.ai.review_report import _escape_html, report_filename
 from app.ai.review_report_store import get_report
 from app.core.config import Settings
 from app.main import create_app
@@ -847,3 +847,10 @@ def test_report_filename_is_sanitized() -> None:
     assert "\\" not in filename
     assert ".." not in filename
     assert filename.endswith(".md")
+
+
+def test_report_markdown_escapes_raw_html() -> None:
+    assert _escape_html("<script>alert(1)</script>") == (
+        "&lt;script&gt;alert(1)&lt;/script&gt;"
+    )
+    assert _escape_html("a & b") == "a &amp; b"

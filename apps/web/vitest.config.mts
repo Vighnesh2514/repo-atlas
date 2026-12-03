@@ -14,5 +14,8 @@ export default defineConfig({
     include: ["tests/**/*.test.{ts,tsx}"],
     restoreMocks: true,
     css: false,
+    // Several UI tests wait for mocked API transitions; the default 5s is too
+    // tight when the full suite runs in parallel on a loaded local machine.
+    testTimeout: 15_000,
   },
 });

@@ -341,6 +341,7 @@ function routes(options: {
 
 describe("ReviewPanel", () => {
   afterEach(() => {
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -373,6 +374,49 @@ describe("ReviewPanel", () => {
     expect(mock.executeCalls()).toBe(1);
 
     view.rerender(<ReviewPanel repoId={1} status={GIT_STATUS} dataVersion={1} />);
+    expect(
+      await screen.findByText(/Git changes were refreshed after this review/),
+    ).toBeInTheDocument();
+  });
+
+  it("restores a completed review in the same browser tab", async () => {
+    const mock = routes();
+    installFetch(mock.handlers);
+    const view = render(<ReviewPanel repoId={1} status={GIT_STATUS} />);
+
+    await userEvent.click(
+      (await screen.findAllByRole("button", { name: "Review changes" }))[0],
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Send review" }));
+    expect(await screen.findByText("Authentication comparison changed")).toBeInTheDocument();
+
+    view.unmount();
+    render(<ReviewPanel repoId={1} status={GIT_STATUS} />);
+
+    expect(await screen.findByText("Authentication comparison changed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /export markdown/i })).toBeEnabled();
+    expect(screen.getByText(/rep_/)).toBeInTheDocument();
+  });
+
+  it("marks a restored review stale when Git state changes", async () => {
+    const mock = routes();
+    installFetch(mock.handlers);
+    const view = render(<ReviewPanel repoId={1} status={GIT_STATUS} />);
+
+    await userEvent.click(
+      (await screen.findAllByRole("button", { name: "Review changes" }))[0],
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Send review" }));
+    expect(await screen.findByText("Authentication comparison changed")).toBeInTheDocument();
+    view.unmount();
+
+    const changed = {
+      ...GIT_STATUS,
+      head: "f".repeat(40),
+      dirty: !GIT_STATUS.dirty,
+    };
+    render(<ReviewPanel repoId={1} status={changed} />);
+
     expect(
       await screen.findByText(/Git changes were refreshed after this review/),
     ).toBeInTheDocument();

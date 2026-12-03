@@ -131,13 +131,17 @@ rows and derived data are built in a per-scan staging database and published ato
 `docs/DATABASE.md` section 6).
 
 **Concurrency:** one background thread per repository, guarded by a module-level registry so a second
-scan returns `409 scan_in_progress`. Progress is persisted to `index_runs` and polled by the UI.
+scan returns `409 scan_in_progress`. Final run statistics are persisted to `index_runs`; live phase
+and counter telemetry is held in memory per repository and read from
+`GET /repos/{id}/scan/progress`, so it never touches the published snapshot or `index_generation`.
 Tree-sitter parser objects are cached **per thread** because they are not thread-safe. SQLite writes
 are serialised by one connection per scan. **No background job system** (ADR-8).
 On startup, orphaned `queued`/`running` runs are marked failed so the UI cannot get stuck (ADR-13),
 repositories with a snapshot return to `ready`, and leftover per-scan staging databases are swept.
-A scan can be cancelled cooperatively by run id (`POST /repos/{id}/scan/cancel`); cancellation is
-rejected once publication has begun, and publication is never interrupted.
+The progress endpoint then falls back to the latest reconciled `index_runs` row, preserving terminal
+cancelled/failed visibility after a reload or restart. A scan can be cancelled cooperatively by run id
+(`POST /repos/{id}/scan/cancel`); cancellation is rejected once publication has begun, and publication
+is never interrupted.
 
 ### 2.4 Code intelligence engine (Phase 3)
 
@@ -169,6 +173,116 @@ file bytes ──▶ SourceAdapter.parse ──▶ ParseResult { symbols, import
   parents.
 - **Storage:** one `edges` row per imported symbol (file-level target), with `imported_name`,
   `import_type`, `alias`, `is_type_only`, `status`, `confidence`, `resolution` and `reason`.
+
+### 2.4.1 Function-level call graph (Phase 9.6)
+
+```
+function body ──▶ ParsedCall { caller symbol index, callee text/name,
+                               qualifier, call type, line, column }
+                         │
+                         ▼
+staged_call_site ──▶ resolve against final symbols + explicit imports
+                         │
+                         ├─ resolved  → dst_file_id + dst_symbol_id
+                         ├─ ambiguous → preserved, no target
+                         └─ unresolved → preserved, no target
+```
+
+- **Extraction:** the Python and ECMAScript adapters walk every function body and attribute a
+  `call_expression`/`new_expression` to its nearest extracted function or method. Calls in anonymous
+  callbacks, object-literal methods that are not extracted as symbols, and module-level code are not
+  attributed to an outer function. Parameters that shadow a name are marked dynamic.
+- **Storage:** call edges reuse the existing `edges` row shape with `kind='calls'`,
+  `src_symbol_id`, `dst_symbol_id`, `target_specifier`, `line`, `col`, `status`, `confidence`,
+  `resolution` and `reason`. One row is kept per call site, so multiple calls between the same pair
+  remain visible. Existing import/re-export edges are untouched.
+- **Resolution:** same-file top-level functions/classes, `self`/`this`/`cls` methods, named/relative
+  imports, aliased imports, namespace imports, imported classes and constructors, default-import
+  fallbacks, and recursion. Every edge records a strategy (`same_file`, `python_module`, `relative`,
+  `tsconfig_paths`, ...) and a reason. Ambiguous same-name candidates and imports that are not
+  `resolved` never produce a target.
+- **Conservative boundary:** dynamic dispatch, reflection, callbacks, monkey-patching, runtime
+  generated functions, unsupported method receivers and external packages stay `unresolved`. An
+  unresolved call is never drawn as a graph edge.
+- **Incremental integration:** changed/new files are parsed normally. When a callee file changes or
+  disappears, unchanged callers whose existing call edges point at it are identified in SQL and only
+  their *call sites* are re-parsed (symbols/imports are not rewritten). Files whose imports were
+  re-resolved, plus existing unresolved callers, are also retried. A call-only refresh does not
+  delete import edges.
+- **Publication:** call edges are built in the per-scan staging database using repository-relative
+  path and symbol (`qualname`, `start_line`) references. Publication deletes old call edges only for
+  the source files that were staged again, maps the new edges to published file/symbol ids, and
+  degrades a target to unresolved if its symbol row is absent. The transaction remains atomic; a
+  cancelled or failed scan publishes no call graph.
+- **API:** `/functions` list/search, `/functions/{id}`, `/functions/{id}/graph` and
+  `/functions/{id}/impact` expose bounded neighbourhoods and reverse-call impact with generation
+  guards. Unresolved call sites are returned separately from resolved edges.
+- **Assistant facts:** call questions (`who calls`, `callees`, `call graph`, `change impact`) add
+  backend-computed call facts to the existing structural-context prompt. The normal evidence,
+  consent and citation rules still apply.
+
+### 2.4.2 Test impact analysis (Phase 9.7)
+
+Test intelligence is derived from the published symbol/call graph; it is not a second dependency
+engine and adds no relationship tables.
+
+- **Discovery:** Python test files are `test_*.py`/`*_test.py`; functions named `test_*` are pytest
+  candidates, and methods inside classes are classified as unittest-style candidates. JavaScript/
+  TypeScript files matching `*.test.*`/`*.spec.*` are scanned for explicit `describe`/`context`/
+  `suite` and `it`/`test`/`specify` declarations (including `.only`/`.skip`/`.each` forms), with
+  string titles, source spans, describe nesting and detected framework imports.
+- **Evidence:** each test records framework classification, confidence, reason, location and
+  unresolved call count. Parameterised Python tests are recognized by naming convention but
+  decorators are not interpreted.
+- **Mapping:** for Python, resolved call edges from the test function seed a bounded forward BFS.
+  For JavaScript/TypeScript, calls inside a test callback are resolved against the same published
+  imports/symbols (because anonymous callbacks are deliberately not attributed to an enclosing
+  symbol), then the same call-edge BFS continues. Relations record direct/transitive depth, function
+  chain and call-site evidence.
+- **Cache:** one catalog per `(database, repo_id, index_generation)`, invalidated automatically by
+  publication generation and explicitly on repository deletion. The catalog is derived on demand and
+  never published as data.
+- **Impact:** reverse mapping from functions to tests is precomputed within the catalog. Multi-
+  function impact deduplicates tests by id, ranks direct/shortest first, reports uncovered functions
+  and computes deterministic risk from resolved callers, transitive callers, affected tests and
+  unresolved call sites. No score is presented as a defect probability.
+- **Git integration:** existing change-impact symbol comparison supplies changed functions. Current
+  symbols are matched by path/qualname/span; deleted functions are reported as
+  `INSUFFICIENT_EVIDENCE` rather than invented. The response preserves existing freshness and
+  generation semantics.
+- **Safety:** no test source is executed, no test command is run, and no non-test source is read for
+  mapping. Static potential coverage is always labelled as such.
+
+### 2.4.3 Runtime coverage evidence (Phase 9.8)
+
+Coverage is imported evidence, not a second dependency engine.
+
+- **Formats:** coverage.py/Cobertura-compatible XML and LCOV. XML DTD/entity declarations are
+  rejected; every report is UTF-8, size-capped (5 MiB) and record-capped. LCOV parses `SF`, `DA`,
+  `BRF`, `BRH` and record boundaries; malformed records become warnings unless no usable records
+  remain.
+- **Path safety:** report paths are normalized to POSIX form. Absolute paths are accepted only when
+  they resolve inside the registered repository; traversal, external absolute paths and ambiguous
+  suffixes become unmatched labels. No filesystem read is performed for an unmatched report path.
+  The API never returns the raw external absolute path.
+- **Persistence:** migration `0005` stores reports, matched/unmatched file summaries, matched line
+  evidence and function coverage snapshots. One report is active per repository; older reports are
+  retained and remain selectable. Imports are atomic and never touch source files.
+- **Source mapping:** only reported executable lines are used. Lines are assigned to the most specific
+  enclosing function/method span; parent functions do not claim lines inside nested functions.
+  Function status is COVERED, PARTIALLY_COVERED, UNCOVERED or NO_EVIDENCE. Unmatched files are
+  INSUFFICIENT_EVIDENCE/unmatched, never inferred from filename.
+- **Freshness:** CURRENT requires matching generation, matched content hashes and comparable Git
+  revision; generation/hash/revision changes yield STALE, unmatched report files yield
+  PARTIALLY_MATCHED, and unavailable revisions yield UNKNOWN_REVISION. Recent import time alone never
+  means current.
+- **Impact:** coverage-aware impact reuses Phase 9.7 static test impact, adds runtime status/freshness
+  per function and adjusts deterministic risk: current uncovered/partial coverage raises a LOW
+  result to MEDIUM; stale/missing evidence adds uncertainty but is not blindly treated as either good
+  or bad; HIGH call-impact rules remain in force.
+- **Safety:** coverage import never executes tests, npm scripts or repository commands, and aggregate
+  coverage is never attributed to a specific test unless a future format actually supplies per-test
+  attribution.
 
 ### 2.5 Graph model
 
@@ -277,7 +391,8 @@ GET    /api/v1/repos                 list repositories with counts              
 GET    /api/v1/repos/{id}            repository details                             (Phase 2)
 DELETE /api/v1/repos/{id}            remove RepoAtlas metadata (never disk files)   (Phase 2)
 POST   /api/v1/repos/{id}/index      full indexing: structure + parse (202)      (Phase 3)
-GET    /api/v1/repos/{id}/index      latest run + parse progress counters          (Phase 3)
+GET    /api/v1/repos/{id}/index      latest run + final parse statistics           (Phase 3)
+GET    /api/v1/repos/{id}/scan/progress  live phase/counters, terminal fallback     (Phase 9.5)
 GET    /api/v1/repos/{id}/tree       one directory level                            (Phase 2)
 GET    /api/v1/repos/{id}/file       read a source file + parse metadata            (Phase 3)
 GET    /api/v1/repos/{id}/search     filename/path/symbol/code search + paging        (Phase 5.1)
@@ -297,6 +412,24 @@ GET    /api/v1/repos/{id}/graph/search node name/path search                    
 GET    /api/v1/repos/{id}/graph/nodes/{file_id} node + in/out relationships             (Phase 4)
 GET    /api/v1/repos/{id}/graph/neighborhood selected node neighborhood                 (Phase 4)
 GET    /api/v1/repos/{id}/impact     bounded reverse/transitive impact closure            (Phase 7)
+GET    /api/v1/repos/{id}/functions  function/method search and paging                    (Phase 9.6)
+GET    /api/v1/repos/{id}/functions/{symbol_id}  function identity + file metadata        (Phase 9.6)
+GET    /api/v1/repos/{id}/functions/{symbol_id}/graph   bounded call neighbourhood        (Phase 9.6)
+GET    /api/v1/repos/{id}/functions/{symbol_id}/impact  direct/transitive callers          (Phase 9.6)
+GET    /api/v1/repos/{id}/tests       discovered tests and search                          (Phase 9.7)
+GET    /api/v1/repos/{id}/tests/{test_id}  test detail + exercised functions               (Phase 9.7)
+GET    /api/v1/repos/{id}/functions/{symbol_id}/tests  tests and risk for a function       (Phase 9.7)
+POST   /api/v1/repos/{id}/tests/impact  multi-function test impact                        (Phase 9.7)
+GET    /api/v1/repos/{id}/tests/git-impact  changed functions → tests and risk             (Phase 9.7)
+POST   /api/v1/repos/{id}/coverage/preview  validate/preview coverage report              (Phase 9.8)
+POST   /api/v1/repos/{id}/coverage/import   confirm coverage import                       (Phase 9.8)
+GET    /api/v1/repos/{id}/coverage          reports + active report                        (Phase 9.8)
+GET    /api/v1/repos/{id}/coverage/summary  repository coverage + freshness               (Phase 9.8)
+GET    /api/v1/repos/{id}/coverage/files    matched/unmatched file evidence               (Phase 9.8)
+GET    /api/v1/repos/{id}/coverage/files/{file_id}  lines + function coverage             (Phase 9.8)
+GET    /api/v1/repos/{id}/coverage/functions/{symbol_id}  runtime + static tests          (Phase 9.8)
+POST   /api/v1/repos/{id}/coverage/impact   coverage-aware multi-function impact          (Phase 9.8)
+GET    /api/v1/repos/{id}/coverage/git-impact  coverage-aware Git impact                  (Phase 9.8)
 GET    /api/v1/repos/{id}/git/status read-only branch/HEAD/status                            (Phase 8.1)
 GET    /api/v1/repos/{id}/git/changes bounded staged/unstaged/untracked changes              (Phase 8.1)
 GET    /api/v1/repos/{id}/git/diff   bounded one-file unified diff                           (Phase 8.1)
@@ -469,12 +602,15 @@ invalidated by content hash rather than trust in the repo.
 ### ADR-13 — Background scan thread, reconciled on startup
 
 **Decision:** scanning runs in one daemon thread per repository; `POST /repos/{id}/scan` returns 202
-immediately and the client polls `GET /repos/{id}/scan`.
+immediately and the client polls `GET /repos/{id}/scan` for the authoritative run and
+`GET /repos/{id}/scan/progress` for live stage telemetry.
 **Why:** a synchronous scan would hold an HTTP request open for the whole walk, make progress
 invisible, and time out on large repositories. A thread registry prevents concurrent scans of the same
-repository (409). On startup, any `queued`/`running` run left by a previous process is marked failed
-and its repository set to `error` — an in-process thread cannot survive a restart, and a stuck
-"Scanning" card would otherwise be permanent.
+repository (409). Live progress stays in memory because it is disposable telemetry: it must not enter
+the publication transaction or change the generation. On startup, any `queued`/`running` run left by
+a previous process is marked failed and its repository set to `error` — an in-process thread cannot
+survive a restart, and a stuck "Scanning" card would otherwise be permanent. The progress endpoint
+falls back to that reconciled run row so terminal state survives the restart.
 **Cost:** polling every 700 ms instead of push; acceptable locally and far simpler than SSE/websockets.
 
 ### ADR-14 — Directories are stored explicitly
@@ -602,6 +738,47 @@ and once per unique candidate file per context request.
 **Cost:** a context request reads each candidate file (bounded to 1 MiB) instead of only the cited
 lines; old indexes without hashes are reported stale until a rescan.
 
+### ADR-27 — Call edges extend `edges`; unresolved calls stay declarations
+
+**Decision:** add `kind='calls'` rows to the existing `edges` table instead of a new call table.
+Resolved calls use `src_symbol_id`/`dst_symbol_id`; unresolved calls keep the caller and source
+location with null target ids and an explicit status/reason.
+**Why:** import and call relationships share repository/file/line/resolution metadata, cascade
+cleanup, publication mapping and generation semantics. A second normalized graph would duplicate
+those invariants and risk stale targets. Staging uses path + symbol-span references, so publication
+maps to stable ids atomically.
+**Cost:** call edges need a call-only staging reference and targeted re-parsing of unchanged callers
+when a callee changes. The alternative — silently dropping those callers or re-parsing the whole
+repository — was rejected as incorrect or wasteful. Only partial indexes were added (migration
+`0004`).
+
+### ADR-28 — Test discovery and mapping are a generation-scoped derived catalog
+
+**Decision:** do not persist test discovery or test→function relations. Derive them from `symbols`
+and `edges` on demand and cache one immutable catalog per `(database, repo_id, index_generation)`.
+**Why:** tests are symbols and call relationships are already generation-versioned. Persisting a
+second mapping would duplicate call edges and require custom incremental invalidation for renames,
+import changes and unresolved calls. A generation-keyed catalog is automatically current after
+publication and cannot expose a half-built test graph.
+**Cost:** the first request parses JavaScript/TypeScript test declarations and walks resolved call
+edges; later requests reuse the catalog. Hashing/path/security work remains bounded by the existing
+index. This is the smallest correct design and avoids destructive schema changes.
+
+---
+
+### ADR-29 — Coverage is normalized evidence; aggregate reports are not per-test attribution
+
+**Decision:** persist normalized report/file/line/function coverage and one active report per
+repository; never store the raw report or infer per-test attribution.
+**Why:** coverage formats provide aggregate executed lines, not which test executed them. Storing a
+per-test mapping would fabricate evidence. Normalized rows support bounded summaries, line evidence,
+function status and freshness without re-parsing on every request; retaining older reports makes
+replacement explicit and auditable.
+**Cost:** coverage lines can be numerous, so imports are capped, line responses are bounded, and
+freshness uses generation/hash/revision rather than import time. Function coverage snapshots are
+matched back by path/qualname if symbol row ids change, with stale freshness surfaced rather than
+silently remapped.
+
 ---
 
 ## 5. Performance budget
@@ -708,6 +885,90 @@ Phase timings confirm the cause: unchanged-scan hashing fell from 3.08 s to 1.85
 **Filename search investigation:** the SQL itself takes ~0.5–0.8 ms and already uses the `(repo_id, name)` index for the repository filter; the leading-wildcard `LIKE` cannot use a name index. The remaining ~25–50 ms is snippet materialisation, which reads up to 20 lines from each of the 20 returned files. No query or index change reduces that without changing response content, so it was left unchanged.
 
 **Remaining bottlenecks:** initial scans are dominated by Tree-sitter parsing and the FTS-triggered chunk inserts during publication; filename result snippets are dominated by per-file reads. Both are correct by design and were not optimised in this phase.
+
+### 5.3 Phase 9.5 live progress and cancellation UX
+
+Phase 9.5 adds observable progress without putting telemetry on the publication path:
+
+- `GET /repos/{id}/scan/progress` returns an in-memory phase, elapsed time and monotonic stage counters. It never opens the publication transaction and never changes `index_generation`.
+- Hashing reports every 32 completed files and intelligence reports once per parsed page. Both are O(pages + files/32) cheap Python calls, not per-file I/O.
+- The scan card renders a determinate bar only when a real denominator exists (discovered files while hashing, staged files while parsing). Discovery, classification, staging, re-resolution and publication stay indeterminate.
+- Terminal states are immutable and run-scoped: a delayed update from a superseded run is ignored, and a late same-run response cannot revert `completed`/`failed`/`cancelled` to `running`.
+- On reload the client loads each repository's latest run once, so a cancelled or failed outcome remains visible after the worker is gone. After a process restart the API falls back to the reconciled `index_runs` row.
+
+Large fixture (2,135 files), two repetitions, same harness as Phase 9.4. This run had a more loaded machine, so the columns are **indicative only** and should not be read as a regression measurement:
+
+| Scenario | Phase 9.4 median (3 reps) | Phase 9.5 median (2 reps) |
+| --- | --- | --- |
+| Initial scan | 13.33 s | 18.91 s |
+| Unchanged rescan | 2.23 s | 2.97 s |
+| 50 modified files | 3.10 s | 3.89 s |
+| 20 new files | 2.78 s | 3.31 s |
+| 10 deleted files | 3.24 s | 3.36 s |
+| 5 renamed files | 2.98 s | 3.44 s |
+| Resolver configuration change | 2.80 s | 3.87 s |
+| Truncated scan | 0.241 s | 0.360 s |
+
+Cancellation remained accepted twice out of two: request median 54.79 ms, accepted-to-idle 70.25 ms, with no publication. Graph and search medians also moved with load (for example graph first build 80–384 ms), so none of these deltas isolate the progress callback. The structural argument is stronger: the progress writes are a dictionary update under a per-repository lock and the hot loops were unchanged.
+
+### 5.4 Phase 9.6 call-graph cost
+
+Call extraction and resolution add work proportional to parsed files and resolved call sites, not to repository size on every scan. Large fixture (2,135 files), one post-optimization repetition on the same loaded machine; compare only within this run:
+
+| Scenario | Phase 9.5 median (2 reps) | Phase 9.6 (1 rep) |
+| --- | --- | --- |
+| Initial scan | 18.91 s | 20.07 s |
+| Unchanged rescan | 2.97 s | 2.99 s |
+| 50 modified files | 3.89 s | 3.52 s |
+| 20 new files | 3.31 s | 3.56 s |
+| 10 deleted files | 3.36 s | 3.61 s |
+| 5 renamed files | 3.44 s | 3.60 s |
+| Resolver configuration change | 3.87 s | 3.42 s |
+| Truncated scan | 0.360 s | 0.386 s |
+
+The first implementation re-parsed every unchanged importer when the file set changed and pushed add/delete/rename/config to ~9.2–9.8 s. The final implementation compares staged and published import signatures and re-parses call sites only for importers whose bindings actually changed (plus direct callers of changed/deleted targets and known unresolved callers). That returned those scenarios to ~3.4–3.6 s.
+
+A separate generated 400-file repository (800 functions, 400 same-file calls) produced a 0.67 MB database and indexed in 3.31 s. Function list 50 results: 18.9 ms; depth-2 call graph: 17.7 ms; depth-5 call impact: 17.2 ms. SQLite `dbstat` was unavailable on this build, so per-edge storage could not be isolated; total database size is reported instead.
+
+Call-graph query bounds: depth 1–8 for neighbourhoods, 1–10 for impact, 400 nodes/800 edges for graphs and 500 nodes for impact. Duplicate call sites are preserved deliberately; duplicate nodes are not. The schema added only three partial indexes.
+
+### 5.5 Phase 9.7 test-impact cost
+
+A generated 200-file repository (100 production modules, 100 Python tests, 300 symbols, 200 resolved
+calls) measured on the audit machine:
+
+| Operation | Result |
+| --- | ---: |
+| Full index | 1.69 s |
+| Database | 0.42 MB |
+| Tests discovered | 100 |
+| First test catalog request | 84.2 ms |
+| Cached catalog request | 12.3 ms |
+| Single-function tests | 15.8 ms |
+| 20-function test impact | 22.0 ms |
+
+The catalog is derived, so there is no additional relationship storage. First-request cost is
+dominated by reading/parsing JavaScript/TypeScript test files and building the call adjacency; Python
+tests reuse published symbols/edges. Catalog entries are capped (500 test files, 2,000 tests, 500
+relations/test) and traversal depth is capped at 6. Multi-function impact accepts at most 50 ids.
+
+### 5.6 Phase 9.8 coverage-import cost
+
+Generated 200-file Python repository with a 200-record LCOV report (400 reported lines, 400
+functions), one run on the audit machine:
+
+| Operation | Result |
+| --- | ---: |
+| LCOV parse | 2.3 ms |
+| Preview + import (200 files) | 253.4 ms |
+| Database growth | 84.0 KB |
+| Repository coverage summary | 13.1 ms |
+| Single-function coverage | 25.9 ms |
+| 20-function coverage-aware impact | 19.4 ms |
+
+Import cost is dominated by symbol lookup, line ownership and function-status writes, not by source
+reads. The importer never reads repository source files; it maps only normalized line records to
+already-indexed spans. Report size, file count, line count and returned line arrays are capped.
 
 Memory guards: stream directory scans; never load a whole repo into memory; cap file size at 1 MB
 by default; cap graph responses at 500 nodes (default 150) with a "narrow your filters" state; cap

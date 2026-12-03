@@ -49,6 +49,33 @@ export interface ScanRun {
   dependencies_resolved: number;
 }
 
+/**
+ * Live progress is operational telemetry, separate from the final run
+ * statistics in {@link ScanRun}. Counters are ``null`` when the stage has not
+ * produced them yet; the UI must not substitute zeros or invent percentages.
+ */
+export interface ScanProgress {
+  repo_id: number;
+  run_id: number;
+  status: string;
+  phase: string;
+  phase_label: string;
+  started_at: string | null;
+  elapsed_seconds: number | null;
+  files_discovered: number | null;
+  files_hashed: number | null;
+  files_staged: number | null;
+  files_parsed: number | null;
+  files_parse_failed: number | null;
+  symbols_extracted: number | null;
+  imports_extracted: number | null;
+  dependencies_resolved: number | null;
+  cancellation_requested: boolean;
+  publication_started: boolean;
+  error_code: string | null;
+  error_message: string | null;
+}
+
 export interface TreeEntry {
   type: "directory" | "file";
   name: string;
@@ -136,6 +163,10 @@ function asNullableString(value: unknown, what: string): string | null {
   return value === null ? null : asString(value, what);
 }
 
+function asNullableNumber(value: unknown, what: string): number | null {
+  return value === null ? null : asNumber(value, what);
+}
+
 function asArray(value: unknown, what: string): unknown[] {
   if (!Array.isArray(value)) {
     throw new ApiError(`The API returned an invalid ${what}.`);
@@ -186,6 +217,40 @@ export function parseScanRun(value: unknown): ScanRun {
     symbols_extracted: asNumber(record.symbols_extracted, "symbols extracted"),
     imports_extracted: asNumber(record.imports_extracted, "imports extracted"),
     dependencies_resolved: asNumber(record.dependencies_resolved, "dependencies resolved"),
+  };
+}
+
+export function parseScanProgress(value: unknown): ScanProgress {
+  const record = asRecord(value, "scan progress");
+  return {
+    repo_id: asNumber(record.repo_id, "progress repository id"),
+    run_id: asNumber(record.run_id, "progress run id"),
+    status: asString(record.status, "progress status"),
+    phase: asString(record.phase, "progress phase"),
+    phase_label: asString(record.phase_label, "progress phase label"),
+    started_at: asNullableString(record.started_at, "progress start time"),
+    elapsed_seconds: asNullableNumber(record.elapsed_seconds, "progress elapsed time"),
+    files_discovered: asNullableNumber(record.files_discovered, "discovered files"),
+    files_hashed: asNullableNumber(record.files_hashed, "hashed files"),
+    files_staged: asNullableNumber(record.files_staged, "staged files"),
+    files_parsed: asNullableNumber(record.files_parsed, "parsed files"),
+    files_parse_failed: asNullableNumber(record.files_parse_failed, "parse failures"),
+    symbols_extracted: asNullableNumber(record.symbols_extracted, "symbols extracted"),
+    imports_extracted: asNullableNumber(record.imports_extracted, "imports extracted"),
+    dependencies_resolved: asNullableNumber(
+      record.dependencies_resolved,
+      "dependencies resolved",
+    ),
+    cancellation_requested: asBoolean(
+      record.cancellation_requested,
+      "cancellation requested flag",
+    ),
+    publication_started: asBoolean(
+      record.publication_started,
+      "publication started flag",
+    ),
+    error_code: asNullableString(record.error_code, "progress error code"),
+    error_message: asNullableString(record.error_message, "progress error message"),
   };
 }
 
@@ -280,6 +345,11 @@ export async function cancelScan(repoId: number, runId: number): Promise<ScanCan
     repo_id: asNumber(record.repo_id, "cancel repository id"),
     run_id: asNumber(record.run_id, "cancel run id"),
   };
+}
+
+export async function getScanProgress(repoId: number): Promise<ScanProgress | null> {
+  const response = await apiFetch<unknown>(`/api/v1/repos/${repoId}/scan/progress`);
+  return response === null ? null : parseScanProgress(response);
 }
 
 export async function getScanStatus(repoId: number): Promise<ScanRun | null> {

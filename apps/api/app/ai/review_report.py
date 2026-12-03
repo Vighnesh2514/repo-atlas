@@ -284,18 +284,23 @@ def validate_report(
     return result, context, list(dict.fromkeys(str(item) for item in warnings))
 
 
+def _escape_html(text: str) -> str:
+    """Model/path text must never become raw HTML in a Markdown viewer."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _cell(value: object) -> str:
-    text = "" if value is None else str(value)
+    text = "" if value is None else _escape_html(str(value))
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
 def _code(value: object) -> str:
-    text = "" if value is None else str(value)
+    text = "" if value is None else _escape_html(str(value))
     return "`" + text.replace("`", "\\`") + "`"
 
 
 def _heading(value: object) -> str:
-    text = "" if value is None else str(value)
+    text = "" if value is None else _escape_html(str(value))
     return text.replace("\r", " ").replace("\n", " ").strip()
 
 

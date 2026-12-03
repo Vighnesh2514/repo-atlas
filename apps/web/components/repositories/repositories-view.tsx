@@ -13,10 +13,12 @@ import { ApiError } from "@/lib/api/client";
 import {
   cancelScan,
   deleteRepository,
+  getScanProgress,
   getScanStatus,
   isStaleRun,
   startScan,
   type RepositorySummary,
+  type ScanProgress,
   type ScanRun,
 } from "@/lib/api/repos";
 import { errorMessage } from "@/lib/format";
@@ -29,6 +31,7 @@ const TERMINAL_STATUSES = new Set<ScanRun["status"]>(["completed", "failed", "ca
 export function RepositoriesView() {
   const { repositories, loading, error, refresh } = useRepositories();
   const [runs, setRuns] = useState<Record<number, ScanRun | null>>({});
+  const [progress, setProgress] = useState<Record<number, ScanProgress | null>>({});
   const [activeRunIds, setActiveRunIds] = useState<Record<number, number>>({});
   const [cancelling, setCancelling] = useState<Record<number, boolean>>({});
   const [actionError, setActionError] = useState<string | null>(null);
@@ -36,7 +39,14 @@ export function RepositoriesView() {
   // Latest known run id per repository, used to cancel an exact run and to
   // ignore delayed responses from superseded runs.
   const runIds = useRef<Record<number, number>>({});
+  // Mirror of the rendered runs so a late response can never downgrade a
+  // terminal run for the same id back to running.
+  const runsRef = useRef<Record<number, ScanRun | null>>({});
   const cancellingRun = useRef<Record<number, boolean>>({});
+  // Repositories whose latest run has already been loaded once, so terminal
+  // notices (cancelled/failed/truncated) survive a reload without polling every
+  // idle repository on each list refresh.
+  const loadedRuns = useRef<Set<number>>(new Set());
   const alive = useRef(true);
 
   useEffect(() => {
@@ -50,6 +60,16 @@ export function RepositoriesView() {
     if (isStaleRun(runIds.current[repoId], run)) {
       return false;
     }
+    const previousRun = runsRef.current[repoId];
+    if (
+      run &&
+      previousRun &&
+      previousRun.id === run.id &&
+      TERMINAL_STATUSES.has(previousRun.status) &&
+      !TERMINAL_STATUSES.has(run.status)
+    ) {
+      return false;
+    }
     if (run) {
       const previousId = runIds.current[repoId];
       if (previousId !== undefined && run.id > previousId) {
@@ -61,8 +81,20 @@ export function RepositoriesView() {
       runIds.current[repoId] = run.id;
       setActiveRunIds((previous) => ({ ...previous, [repoId]: run.id }));
     }
+    runsRef.current[repoId] = run;
     setRuns((previous) => ({ ...previous, [repoId]: run }));
     return true;
+  }, []);
+
+  const applyProgress = useCallback((repoId: number, live: ScanProgress | null) => {
+    if (!live) {
+      return;
+    }
+    const known = runIds.current[repoId];
+    if (known !== undefined && live.run_id < known) {
+      return;
+    }
+    setProgress((previous) => ({ ...previous, [repoId]: live }));
   }, []);
 
   const pollScan = useCallback(
@@ -76,11 +108,23 @@ export function RepositoriesView() {
           if (!alive.current) {
             return;
           }
-          const run = await getScanStatus(repoId);
+          // Status drives completion; progress is best-effort telemetry and
+          // must never break or delay the terminal transition.
+          const [runResult, progressResult] = await Promise.allSettled([
+            getScanStatus(repoId),
+            getScanProgress(repoId),
+          ]);
           if (!alive.current) {
             return;
           }
+          if (runResult.status === "rejected") {
+            throw runResult.reason;
+          }
+          const run = runResult.value;
           const applied = applyRun(repoId, run);
+          if (progressResult.status === "fulfilled") {
+            applyProgress(repoId, progressResult.value);
+          }
 
           if (applied && run && TERMINAL_STATUSES.has(run.status)) {
             cancellingRun.current[repoId] = false;
@@ -98,24 +142,46 @@ export function RepositoriesView() {
         polling.current.delete(repoId);
       }
     },
-    [applyRun, refresh],
+    [applyProgress, applyRun, refresh],
   );
 
   const refreshScan = useCallback(
     async (repoId: number) => {
       try {
-        const run = await getScanStatus(repoId);
+        const [run, live] = await Promise.all([
+          getScanStatus(repoId),
+          getScanProgress(repoId).catch(() => null),
+        ]);
         if (alive.current) {
           applyRun(repoId, run);
+          applyProgress(repoId, live);
         }
-      } catch (caught) {
-        if (alive.current) {
-          setActionError(errorMessage(caught));
-        }
+      } catch {
+        // Background reconciliation is best effort: a missing or unavailable
+        // scan does not warrant a page-level action error.
       }
     },
-    [applyRun],
+    [applyProgress, applyRun],
   );
+
+  // Load the latest run once per repository after the list arrives, so a
+  // cancelled or failed scan is still explained after a reload.
+  useEffect(() => {
+    const pending = repositories.filter(
+      (repository) =>
+        repository.status !== "new" && !loadedRuns.current.has(repository.id),
+    );
+    if (pending.length === 0) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      for (const repository of pending) {
+        loadedRuns.current.add(repository.id);
+        void refreshScan(repository.id);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [repositories, refreshScan]);
 
   // Resume polling after a reload while a repository is still indexing.
   // Deferred to a timer so no state is written during the effect itself.
@@ -140,6 +206,7 @@ export function RepositoriesView() {
         // Track the exact run id returned for this scan; never reuse an older
         // one when cancelling.
         runIds.current[repository.id] = started.run_id;
+        setProgress((previous) => ({ ...previous, [repository.id]: null }));
         setActiveRunIds((previous) => ({ ...previous, [repository.id]: started.run_id }));
         cancellingRun.current[repository.id] = false;
         setCancelling((previous) => ({ ...previous, [repository.id]: false }));
@@ -225,7 +292,14 @@ export function RepositoriesView() {
           return next;
         });
         delete runIds.current[repository.id];
+        delete runsRef.current[repository.id];
         delete cancellingRun.current[repository.id];
+        loadedRuns.current.delete(repository.id);
+        setProgress((previous) => {
+          const next = { ...previous };
+          delete next[repository.id];
+          return next;
+        });
         setActiveRunIds((previous) => {
           const next = { ...previous };
           delete next[repository.id];
@@ -320,6 +394,7 @@ export function RepositoriesView() {
               key={repository.id}
               repository={repository}
               run={runs[repository.id]}
+              progress={progress[repository.id] ?? null}
               canCancel={Boolean(activeRunIds[repository.id])}
               cancelling={Boolean(cancelling[repository.id])}
               onScan={(target) => void handleScan(target)}

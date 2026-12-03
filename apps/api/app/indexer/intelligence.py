@@ -194,6 +194,8 @@ def run_intelligence(
     *,
     targets: ImportTargets | None = None,
     cancel_check: Callable[[], None] | None = None,
+    progress_callback: Callable[[IntelligenceStats], None] | None = None,
+    collect_calls: bool = False,
 ) -> IntelligenceStats:
     """Parse staged files and persist symbols, imports and chunks.
 
@@ -222,6 +224,10 @@ def run_intelligence(
             raise ValueError(
                 f"{len(unknown)} staged file(s) are not in the repository path index."
             )
+    if collect_calls:
+        from app.indexer.calls import ensure_call_tables
+
+        ensure_call_tables(connection)
     resolver = ImportResolver(root, targets.resolver_paths())
     stats = IntelligenceStats()
     last_id = 0
@@ -261,6 +267,7 @@ def run_intelligence(
                     resolver=resolver,
                     stats=stats,
                     max_bytes=limit,
+                    collect_calls=collect_calls,
                 )
                 connection.execute("RELEASE file_parse")
             except Exception as exc:
@@ -288,6 +295,9 @@ def run_intelligence(
 
         if cancel_check is not None:
             cancel_check()
+        if progress_callback is not None:
+            # Operational telemetry only; never written to the database.
+            progress_callback(stats)
         last_id = int(rows[-1]["id"])
         connection.commit()
 
@@ -304,6 +314,7 @@ def _parse_file(
     resolver: ImportResolver,
     stats: IntelligenceStats,
     max_bytes: int,
+    collect_calls: bool = False,
 ) -> None:
     file_id = int(row["id"])
     rel_path = str(row["rel_path"])
@@ -358,6 +369,16 @@ def _parse_file(
         language=language,
         symbols=symbols,
     )
+    if collect_calls:
+        from app.indexer.calls import record_call_sites
+
+        record_call_sites(
+            connection,
+            repo_id=repo_id,
+            rel_path=rel_path,
+            symbols=symbols,
+            calls=result.calls,
+        )
     inserted_imports, resolved = _insert_imports(
         connection,
         repo_id=repo_id,

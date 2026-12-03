@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from app.parsers.base import (
+    MAX_CALL_TEXT_CHARS,
     MAX_PARAMETERS,
     ParseResult,
+    ParsedCall,
     ParsedImport,
     ParsedSymbol,
     SourceAdapter,
@@ -69,6 +71,7 @@ class PythonAdapter(SourceAdapter):
         context = SourceContext(source)
         symbols: list[ParsedSymbol] = []
         imports: list[ParsedImport] = []
+        function_nodes: dict[tuple[int, int], int] = {}
 
         self._collect_imports(tree.root_node, context, imports)
         self._visit_children(
@@ -79,12 +82,15 @@ class PythonAdapter(SourceAdapter):
             parent_qualname=None,
             parent_kind="module",
             in_function=False,
+            function_nodes=function_nodes,
         )
+        calls = self._collect_calls(tree.root_node, context, symbols, function_nodes)
 
         return ParseResult(
             language=self.language,
             symbols=symbols,
             imports=imports,
+            calls=calls,
             has_syntax_errors=bool(tree.root_node.has_error),
         )
 
@@ -100,6 +106,7 @@ class PythonAdapter(SourceAdapter):
         parent_qualname: str | None,
         parent_kind: str,
         in_function: bool,
+        function_nodes: dict[tuple[int, int], int],
     ) -> None:
         for child in container.named_children:
             node = child
@@ -117,6 +124,7 @@ class PythonAdapter(SourceAdapter):
                     parent_index=parent_index,
                     parent_qualname=parent_qualname,
                     parent_kind=parent_kind,
+                    function_nodes=function_nodes,
                 )
             elif node.type == "class_definition":
                 self._add_class(
@@ -125,6 +133,7 @@ class PythonAdapter(SourceAdapter):
                     symbols,
                     parent_index=parent_index,
                     parent_qualname=parent_qualname,
+                    function_nodes=function_nodes,
                 )
             elif node.type == "assignment" and not in_function:
                 self._add_variable(
@@ -144,6 +153,7 @@ class PythonAdapter(SourceAdapter):
         parent_index: int | None,
         parent_qualname: str | None,
         parent_kind: str,
+        function_nodes: dict[tuple[int, int], int],
     ) -> None:
         name_node = node.child_by_field_name("name")
         if name_node is None:
@@ -154,6 +164,7 @@ class PythonAdapter(SourceAdapter):
         start_line, start_col, end_line, end_col = context.span(node)
 
         index = len(symbols)
+        function_nodes[(node.start_byte, node.end_byte)] = index
         symbols.append(
             ParsedSymbol(
                 name=name,
@@ -181,6 +192,7 @@ class PythonAdapter(SourceAdapter):
                 parent_qualname=qualname,
                 parent_kind="function",
                 in_function=True,
+                function_nodes=function_nodes,
             )
 
     def _add_class(
@@ -191,6 +203,7 @@ class PythonAdapter(SourceAdapter):
         *,
         parent_index: int | None,
         parent_qualname: str | None,
+        function_nodes: dict[tuple[int, int], int],
     ) -> None:
         name_node = node.child_by_field_name("name")
         if name_node is None:
@@ -227,6 +240,7 @@ class PythonAdapter(SourceAdapter):
                 parent_qualname=qualname,
                 parent_kind="class",
                 in_function=False,
+                function_nodes=function_nodes,
             )
 
     def _add_variable(
@@ -258,6 +272,94 @@ class PythonAdapter(SourceAdapter):
                 parent_qualname=parent_qualname,
                 parent_index=parent_index,
             )
+        )
+
+    # -------------------------------------------------------------------- calls
+
+    def _collect_calls(
+        self,
+        root,
+        context: SourceContext,
+        symbols: list[ParsedSymbol],
+        function_nodes: dict[tuple[int, int], int],
+    ) -> list[ParsedCall]:
+        """Walk the whole AST and attribute each call to its nearest function.
+
+        A separate walker avoids changing symbol traversal and correctly handles
+        calls nested in expressions, arguments, comprehensions and nested
+        functions. Calls in class bodies or at module level have no function
+        caller and are intentionally skipped.
+        """
+        calls: list[ParsedCall] = []
+
+        def visit(node, caller_index: int | None) -> None:
+            mapped = function_nodes.get((node.start_byte, node.end_byte))
+            if mapped is not None:
+                caller_index = mapped
+            if node.type == "call" and caller_index is not None:
+                call = self._call_site(node, context, caller_index)
+                if call is not None:
+                    if (
+                        call.qualifier is None
+                        and call.callee_name in symbols[caller_index].parameters
+                    ):
+                        # A parameter shadows any imported/same-file function
+                        # with the same spelling; the call target is dynamic.
+                        call.call_type = "shadowed"
+                    calls.append(call)
+            for child in node.named_children:
+                visit(child, caller_index)
+
+        visit(root, None)
+        return calls
+
+    def _call_site(
+        self, node, context: SourceContext, caller_index: int
+    ) -> ParsedCall | None:
+        function = node.child_by_field_name("function")
+        if function is None:
+            return None
+        line, col = context.position(node.start_byte)
+        if function.type == "identifier":
+            name = context.text(function)
+            return ParsedCall(
+                callee_name=name,
+                callee_text=name,
+                qualifier=None,
+                call_type="call",
+                line=line,
+                col=col,
+                caller_index=caller_index,
+            )
+        if function.type == "attribute":
+            attribute = function.child_by_field_name("attribute")
+            obj = function.child_by_field_name("object")
+            if attribute is None:
+                return None
+            name = context.text(attribute)
+            qualifier = context.text(obj) if obj is not None else None
+            if qualifier is not None and len(qualifier) > MAX_CALL_TEXT_CHARS:
+                qualifier = qualifier[:MAX_CALL_TEXT_CHARS]
+            text = f"{qualifier}.{name}" if qualifier else name
+            return ParsedCall(
+                callee_name=name,
+                callee_text=text[:MAX_CALL_TEXT_CHARS],
+                qualifier=qualifier,
+                call_type="method",
+                line=line,
+                col=col,
+                caller_index=caller_index,
+            )
+
+        text = context.text(function)[:MAX_CALL_TEXT_CHARS]
+        return ParsedCall(
+            callee_name=text,
+            callee_text=text,
+            qualifier=None,
+            call_type="dynamic",
+            line=line,
+            col=col,
+            caller_index=caller_index,
         )
 
     # ------------------------------------------------------------------ imports

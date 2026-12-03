@@ -7,8 +7,10 @@ kinds and type-only imports.
 from __future__ import annotations
 
 from app.parsers.base import (
+    MAX_CALL_TEXT_CHARS,
     MAX_PARAMETERS,
     ParseResult,
+    ParsedCall,
     ParsedImport,
     ParsedSymbol,
     SourceAdapter,
@@ -112,10 +114,13 @@ class ECMAScriptAdapter(SourceAdapter):
                 ):
                     symbol.is_exported = True
 
+        calls = self._collect_calls(tree.root_node, context, symbols)
+
         return ParseResult(
             language=self.language,
             symbols=symbols,
             imports=imports,
+            calls=calls,
             has_syntax_errors=bool(tree.root_node.has_error),
         )
 
@@ -485,6 +490,133 @@ class ECMAScriptAdapter(SourceAdapter):
                     parent_index=parent_index,
                 )
             )
+
+    # ------------------------------------------------------------------- calls
+
+    def _collect_calls(
+        self, root, context: SourceContext, symbols: list[ParsedSymbol]
+    ) -> list[ParsedCall]:
+        """Attribute each call_expression/new_expression to its nearest symbol.
+
+        Function declarations, class methods and variable-held arrows/functions
+        are mapped back to their extracted symbol by source line and name. An
+        anonymous callback or object-literal method has no extracted symbol, so
+        its subtree is deliberately left unattributed instead of blaming the
+        surrounding function.
+        """
+        by_location: dict[tuple[int, str], int] = {}
+        for index, symbol in enumerate(symbols):
+            by_location[(symbol.start_line, symbol.name)] = index
+
+        calls: list[ParsedCall] = []
+        mapped_values: set[tuple[int, int]] = set()
+        boundary_types = {
+            "class_declaration",
+            "abstract_class_declaration",
+            "object",
+        }
+
+        def symbol_for(node, name_node) -> int | None:
+            if name_node is None:
+                return None
+            return by_location.get((context.position(node.start_byte)[0], context.text(name_node)))
+
+        def visit(node, caller_index: int | None) -> None:
+            mapped: int | None = None
+            if node.type in {
+                "function_declaration",
+                "generator_function_declaration",
+                "method_definition",
+            }:
+                mapped = symbol_for(node, node.child_by_field_name("name"))
+            elif node.type == "variable_declarator":
+                value = node.child_by_field_name("value")
+                if value is not None and value.type in _FUNCTION_VALUES:
+                    mapped = symbol_for(node, node.child_by_field_name("name"))
+                    if mapped is not None:
+                        mapped_values.add((value.start_byte, value.end_byte))
+            elif node.type in _FUNCTION_VALUES:
+                # Anonymous arrow/function expression not represented by a
+                # symbol: do not attribute its calls to the outer function.
+                if (node.start_byte, node.end_byte) not in mapped_values:
+                    caller_index = None
+
+            if mapped is not None:
+                caller_index = mapped
+            elif node.type in boundary_types:
+                caller_index = None
+
+            if node.type in {"call_expression", "new_expression"} and caller_index is not None:
+                call = self._call_site(node, context, caller_index)
+                if call is not None:
+                    if (
+                        call.qualifier is None
+                        and call.callee_name in symbols[caller_index].parameters
+                    ):
+                        call.call_type = "shadowed"
+                    calls.append(call)
+
+            for child in node.named_children:
+                visit(child, caller_index)
+
+        visit(root, None)
+        return calls
+
+    def _call_site(
+        self, node, context: SourceContext, caller_index: int
+    ) -> ParsedCall | None:
+        if node.type == "new_expression":
+            callee = node.child_by_field_name("constructor")
+            call_type = "constructor"
+        else:
+            callee = node.child_by_field_name("function")
+            call_type = "call"
+        if callee is None:
+            return None
+        line, col = context.position(node.start_byte)
+
+        if callee.type == "identifier":
+            name = context.text(callee)
+            return ParsedCall(
+                callee_name=name,
+                callee_text=name,
+                qualifier=None,
+                call_type=call_type,
+                line=line,
+                col=col,
+                caller_index=caller_index,
+            )
+
+        if callee.type == "member_expression":
+            prop = callee.child_by_field_name("property")
+            obj = callee.child_by_field_name("object")
+            if prop is None:
+                return None
+            name = context.text(prop)
+            qualifier = context.text(obj) if obj is not None else None
+            if qualifier is not None and len(qualifier) > MAX_CALL_TEXT_CHARS:
+                qualifier = qualifier[:MAX_CALL_TEXT_CHARS]
+            text = f"{qualifier}.{name}" if qualifier else name
+            return ParsedCall(
+                callee_name=name,
+                callee_text=text[:MAX_CALL_TEXT_CHARS],
+                qualifier=qualifier,
+                call_type="method" if call_type == "call" else "constructor",
+                line=line,
+                col=col,
+                caller_index=caller_index,
+            )
+
+        text = context.text(callee)[:MAX_CALL_TEXT_CHARS]
+        return ParsedCall(
+            callee_name=text,
+            callee_text=text,
+            qualifier=None,
+            call_type="dynamic",
+            line=line,
+            col=col,
+            caller_index=caller_index,
+        )
 
     # ----------------------------------------------------------------- imports
 

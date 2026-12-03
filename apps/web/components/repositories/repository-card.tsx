@@ -4,15 +4,17 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { RepositoryStatusBadge } from "@/components/repositories/repository-status";
+import { ScanProgressPanel } from "@/components/repositories/scan-progress";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
 import { Panel } from "@/components/ui/panel";
-import type { RepositorySummary, ScanRun } from "@/lib/api/repos";
+import type { RepositorySummary, ScanProgress, ScanRun } from "@/lib/api/repos";
 import { formatBytes, formatCount, formatRelativeTime } from "@/lib/format";
 
 interface RepositoryCardProps {
   repository: RepositorySummary;
   run: ScanRun | null | undefined;
+  progress?: ScanProgress | null;
   canCancel?: boolean;
   cancelling?: boolean;
   onScan: (repository: RepositorySummary) => void;
@@ -23,6 +25,7 @@ interface RepositoryCardProps {
 export function RepositoryCard({
   repository,
   run,
+  progress = null,
   canCancel = false,
   cancelling = false,
   onScan,
@@ -83,17 +86,21 @@ export function RepositoryCard({
 
       <div className="mt-auto border-t border-line px-5 py-3">
         {scanning ? (
-          <div className="mb-3 flex items-center gap-2 text-[11px] text-accent">
-            <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-accent" />
-            <span>
-              {run && run.files_parsed > 0
-                ? `Parsing ${formatCount(run.files_parsed)} files · ${formatCount(run.symbols_extracted)} symbols`
-                : "Scanning…"}
-              {run && run.files_parsed === 0
-                ? ` ${formatCount(run.files_indexed)} files, ${formatCount(run.directories_seen)} folders`
-                : ""}
-            </span>
-          </div>
+          progress ? (
+            <ScanProgressPanel progress={progress} />
+          ) : (
+            <div className="mb-3 flex items-center gap-2 text-[11px] text-accent">
+              <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-accent" />
+              <span>
+                {run && run.files_parsed > 0
+                  ? `Parsing ${formatCount(run.files_parsed)} files · ${formatCount(run.symbols_extracted)} symbols`
+                  : "Scanning…"}
+                {run && run.files_parsed === 0
+                  ? ` ${formatCount(run.files_indexed)} files, ${formatCount(run.directories_seen)} folders`
+                  : ""}
+              </span>
+            </div>
+          )
         ) : null}
 
         {run?.status === "failed" ? (

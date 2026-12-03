@@ -378,12 +378,53 @@ CREATE INDEX idx_edges_imported ON edges   (repo_id, imported_name);
 imported symbol, with `src_file_id` set and `dst_file_id` set only when resolution succeeds. This keeps
 the Phase 4 graph and Phase 5 impact analysis on a single source of truth.
 
+## 3.11 Migration 0004 — Function call indexes (Phase 9.6)
+
+Additive indexes only. No table, column or existing row is rewritten. Verified by
+`test_additive_migrations_upgrade_existing_database_in_place`.
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_edges_src_symbol
+    ON edges (repo_id, src_symbol_id)
+    WHERE src_symbol_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_edges_dst_symbol
+    ON edges (repo_id, dst_symbol_id)
+    WHERE dst_symbol_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_edges_call_dst
+    ON edges (repo_id, kind, dst_symbol_id)
+    WHERE kind = 'calls' AND dst_symbol_id IS NOT NULL;
+```
+
+Call edges reuse `edges.kind='calls'` with `src_symbol_id`, `dst_symbol_id`, `target_specifier`,
+`line`, `col`, `status`, `confidence`, `resolution` and `reason`. One row represents one call site.
+Import/re-export edges and their semantics are unchanged.
+
 **Status vocabulary:** `resolved` (target file known), `unresolved` (declaration known, no target),
 `external` (stdlib/third-party/built-in), `ambiguous` (multiple candidate files). `confidence` is
 `verified` for direct relative/module matches and `estimated` for index files and tsconfig aliases.
 
 **Symbol identity:** `UNIQUE(file_id, qualname, start_line)` allows same-named symbols in different
 scopes and overloads on different lines, while `INSERT OR IGNORE` prevents exact duplicates.
+
+## 3.12 Migration 0005 — Runtime coverage evidence (Phase 9.8)
+
+Additive only; no existing table/row is changed. Verified by
+`test_additive_migrations_upgrade_existing_database_in_place`.
+
+```sql
+CREATE TABLE coverage_reports (...);   -- report identity, format, revision, generation,
+                                       -- active flag, aggregate counts, warnings
+CREATE TABLE coverage_files (...);     -- matched/unmatched file summaries + content hash
+CREATE TABLE coverage_lines (...);     -- normalized executable line/hit evidence
+CREATE TABLE coverage_functions (...); -- function status/line counts/span snapshot
+```
+
+Reports are retained by id; one report per repository is active and supplies the default summary.
+`coverage_functions.symbol_id` is nullable and `ON DELETE SET NULL`; path/qualname/start_line remain
+so a stale report can still be explained after symbols are rebuilt. A report replacement only flips
+`is_active`; unrelated reports are never overwritten or deleted.
 
 ---
 
@@ -737,7 +778,7 @@ conflicts and missing repositories are never retried.
 | Cancellation accepted before publication | Staging is discarded; the run is marked `cancelled`; snapshot and generation are unchanged; status `ready`/`error` as above; `scan_cancelled` is logged. A request after publication has begun is reported as too late. |
 | Publication failure | The transaction rolls back completely; run `failed`; the previous snapshot and aggregates are intact; repository `ready` if a snapshot existed, else `error`. |
 | Failure after successful publication (config-hash store, unchanged-file mtime refresh, or any later step) | The committed snapshot is authoritative: the run stays `completed`, the repository `ready`, and the generation is unchanged. Failures are logged as `scan_post_publication_failed` with the operation; follow-up steps run independently and `scan_failed` is not emitted. The next scan repairs stale config metadata the same way a config change would. |
-| Application restart during a scan | Startup reconciliation marks `queued`/`running` runs `failed`, returns repositories with a snapshot to `ready`, and sweeps orphan staging files. |
+| Application restart during a scan | Startup reconciliation marks `queued`/`running` runs `failed`, returns repositories with a snapshot to `ready`, and sweeps orphan staging files. Live progress is lost with the process; `GET /repos/{id}/scan/progress` falls back to the latest `index_runs` row, so the failed/cancelled terminal state remains visible. |
 | Repository deleted during a scan | Publication and status updates find no repository and do not recreate it; the run row is cascade-deleted with the repository. |
 | Generation conflict | Publication refuses when `index_generation` no longer matches the baseline; status updates are generation-guarded so an older scan cannot overwrite a newer one. |
 
@@ -760,7 +801,8 @@ Checkpoints run between directories, before hashing each file, per intelligence 
 at the publication gate. The gate and a cancellation request share one lock, so either the request
 wins and nothing is published, or publication begins and later requests are too late. The worker is
 never terminated. In the UI, "Cancel scan" appears only for a known run id, becomes "Cancelling…"
-after acceptance, polling continues, `cancelled` is terminal, and responses for superseded run ids
+after acceptance, polling continues, the live card states that cancellation was requested and that
+the published index remains available, `cancelled` is terminal, and responses for superseded run ids
 are ignored.
 
 ### 6.7 Identifier generation protection
@@ -776,6 +818,114 @@ A supplied generation that differs from the repository's current `index_generati
 `409 stale_generation`; omitting it preserves the previous behaviour. AI evidence and review reports
 are validated against the current generation and file content hash and never trust a bare id across
 a publication.
+
+### 6.8 Live scan progress is not persisted
+
+`GET /api/v1/repos/{repo_id}/scan/progress` reports operational telemetry for the newest run:
+
+- phase (`queued`, `discovering`, `hashing`, `classifying`, `staging`, `parsing`,
+  `resolving_imports`, `publishing`, then `completed`/`failed`/`cancelled`) and elapsed time;
+- live counters (`files_discovered`, `files_hashed`, `files_staged`, `files_parsed`,
+  `files_parse_failed`, `symbols_extracted`, `imports_extracted`, `dependencies_resolved`);
+- `cancellation_requested` and `publication_started` flags;
+- a safe `error_code`/`error_message` for failures.
+
+This state lives in a per-repository in-memory store keyed by `run_id`. It is deliberately not a
+table and is not written in the publication transaction, so it cannot change `index_generation` or
+the reader snapshot. Updates for a superseded run are ignored; counters are monotonic; terminal
+states never revert. Percentages are only rendered by the UI when a real denominator exists (files
+discovered during hashing, staged files during parsing); other phases stay indeterminate rather than
+inventing a total.
+
+After a restart the in-memory state is empty. The endpoint then reconstructs a terminal payload from
+the latest `index_runs` row, which startup reconciliation has already settled. Final publication
+statistics remain in `index_runs` and are not the same thing as the live counters: live work can
+include files that are later skipped or fail to parse, and live state never commits anything.
+
+### 6.9 Function call edges and incremental refresh
+
+Call edges are written only after a file's symbols and import edges are staged. The staging database
+holds:
+
+- `staged_call_site` — raw extracted call sites with source path, caller `qualname`/`start_line`,
+  callee text/name, qualifier, call type and location;
+- `staged_call_reference` — the caller/callee symbol spans used to map a staged edge to published
+  symbols at publication time.
+
+Resolution reads the complete final symbol set (published symbols for unchanged files plus staged
+symbols for changed files) and explicit import bindings. A resolved call writes
+`dst_file_id`/`dst_symbol_id`, `status='resolved'`, confidence and a resolution strategy. An
+ambiguous or unresolved call writes no destination and remains visible to the API as an unresolved
+call site.
+
+Incremental rules:
+
+| Change | Call-graph effect |
+| --- | --- |
+| Caller file content changes | Its symbols and call sites are rebuilt in staging. |
+| Callee file content changes | Unchanged callers whose call edges target it are re-parsed for call sites only; their imports/symbols are not rewritten. |
+| Callee function renamed/deleted | Affected callers are re-parsed; the call becomes unresolved rather than keeping a stale destination. |
+| Import changed | The caller is a modified file and its calls are re-resolved against the new binding. |
+| File added/deleted/renamed | Importers are re-resolved; unresolved callers are retried and affected callers rebuilt. |
+| File deleted | Its call edges cascade-delete; incoming callers are re-parsed to unresolved edges. |
+| Unchanged scan | No call rows are staged; published call edges are untouched. |
+
+Publication deletes call edges only for source paths staged again, maps path/symbol-span references
+to published ids, and degrades a resolved edge to unresolved if its target symbol is missing. It runs
+inside the same `BEGIN IMMEDIATE` transaction as the rest of the snapshot, so readers never observe a
+partial call graph and cancellation/failure preserves the previous one.
+
+Call impact traverses reverse resolved call edges only. Unresolved call sites are reported separately
+and never treated as proof of a caller relationship. Dynamic dispatch, reflection, callbacks,
+monkey-patching and runtime-generated functions are outside static resolution.
+
+### 6.10 Test discovery and test-impact mapping are derived
+
+Phase 9.7 adds **no tables and no migration**. Test identity and test→function relationships are
+derived from existing rows:
+
+- test files are discovered from `files.rel_path` naming/directory conventions;
+- Python test cases are `symbols` rows named `test_*`;
+- JavaScript/TypeScript test declarations are read from indexed test source with Tree-sitter;
+- production reachability follows the same resolved `edges.kind='calls'` rows as the function graph.
+
+Test relationships are not written to `edges`: a test callback is not a stable production symbol, and
+duplicating the call graph would create stale relations after renames/import changes. Instead, one
+immutable catalog is cached per `(database, repo_id, index_generation)` and rebuilt after publication
+or repository deletion. There is therefore no partial test graph to publish, and atomic
+cancellation/failure semantics are inherited from the call graph itself.
+
+Incremental behaviour is inherited: new/modified/deleted test files change `symbols`/`edges` through
+normal publication; the generation bump invalidates the catalog. A production function change
+refreshes call edges as described in §6.9, so test mapping follows automatically. Unresolved test
+calls are counted and displayed, never turned into coverage. No test is executed and no test command
+is run by the database or indexer.
+
+### 6.11 Runtime coverage evidence and freshness
+
+Coverage imports are aggregate evidence. `coverage_lines` stores only lines reported by the coverage
+tool; comments, blank lines and un-reported non-executable lines are never inferred as uncovered.
+Line ownership goes to the most specific enclosing `symbols` span (function/method), so nested
+functions do not inflate a parent's status.
+
+Function status vocabulary:
+
+- `COVERED` — every reported overlapping executable line was executed.
+- `PARTIALLY_COVERED` — some reported overlapping lines executed, some not.
+- `UNCOVERED` — reported overlapping lines exist and none executed.
+- `NO_EVIDENCE` — no reported executable line overlaps the function.
+- `INSUFFICIENT_EVIDENCE` — source mapping is unavailable/unreliable (e.g. unmatched file).
+
+Report freshness is computed at read time from the report's `index_generation`, matched file
+`content_hash` values and optional Git revision:
+
+- `CURRENT` — generation/hashes/revision agree.
+- `STALE` — generation changed, a matched file hash changed, or the revision differs.
+- `PARTIALLY_MATCHED` — matched evidence is current but some report files are unmatched.
+- `UNKNOWN_REVISION` — revision is unavailable or not a comparable commit id.
+
+Import time alone never makes evidence current. Aggregate coverage is not per-test attribution and
+does not prove assertion quality, branch correctness or behavioural correctness.
 
 ## 7. Size expectations (8 GB machine, MVP)
 

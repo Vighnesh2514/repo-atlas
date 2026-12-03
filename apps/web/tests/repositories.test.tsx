@@ -4,7 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ImportForm } from "@/components/repositories/import-form";
 import { RepositoriesView } from "@/components/repositories/repositories-view";
-import { isStaleRun, type ScanRun } from "@/lib/api/repos";
+import { RepositoryCard } from "@/components/repositories/repository-card";
+import { progressDetail } from "@/components/repositories/scan-progress";
+import {
+  isStaleRun,
+  type RepositorySummary,
+  type ScanProgress,
+  type ScanRun,
+} from "@/lib/api/repos";
 import { installFetch, jsonResponse, repositoryFixture } from "./mock-api";
 
 function deferred<T>() {
@@ -35,6 +42,31 @@ function scanRoute(status: string, overrides: Record<string, unknown> = {}) {
     symbols_extracted: 0,
     imports_extracted: 0,
     dependencies_resolved: 0,
+    ...overrides,
+  };
+}
+
+function progressFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    repo_id: 1,
+    run_id: 42,
+    status: "running",
+    phase: "queued",
+    phase_label: "Queued",
+    started_at: "2026-12-02T10:00:00.000Z",
+    elapsed_seconds: 4.2,
+    files_discovered: null,
+    files_hashed: null,
+    files_staged: null,
+    files_parsed: null,
+    files_parse_failed: null,
+    symbols_extracted: null,
+    imports_extracted: null,
+    dependencies_resolved: null,
+    cancellation_requested: false,
+    publication_started: false,
+    error_code: null,
+    error_message: null,
     ...overrides,
   };
 }
@@ -180,6 +212,167 @@ describe("RepositoriesView", () => {
 
     await waitFor(() => expect(deleteCalls).toHaveLength(1));
     expect(deleteCalls[0]).toContain("/api/v1/repos/1");
+  });
+});
+
+describe("RepositoriesView live progress", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function progressRoutes(live: Record<string, unknown>) {
+    return (url: string, init?: RequestInit) => {
+      if (url.endsWith("/index") && init?.method === "POST") {
+        return jsonResponse({ run_id: 42, status: "queued" }, 202);
+      }
+      if (url.endsWith("/scan/progress")) {
+        return jsonResponse(live);
+      }
+      if (url.endsWith("/index")) {
+        return jsonResponse({ run: scanRoute("running", { id: 42 }) });
+      }
+      if (url.endsWith("/api/v1/repos") && !init?.method) {
+        return jsonResponse({
+          repositories: [
+            repositoryFixture({ status: "new", file_count: 0, last_indexed_at: null }),
+          ],
+          total: 1,
+        });
+      }
+      return undefined;
+    };
+  }
+
+  it("shows hashing progress with a real denominator", async () => {
+    installFetch([
+      progressRoutes(
+        progressFixture({
+          phase: "hashing",
+          phase_label: "Checking file changes…",
+          files_discovered: 100,
+          files_hashed: 40,
+        }),
+      ),
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+
+    expect(await screen.findByText("Checking file changes…")).toBeInTheDocument();
+    const bar = screen.getByRole("progressbar", { name: /checking file changes/i });
+    expect(bar).toHaveAttribute("aria-valuenow", "40");
+    expect(bar).toHaveAttribute("aria-valuemax", "100");
+    expect(screen.getByText(/40 of 100 files checked/i)).toBeInTheDocument();
+  });
+
+  it("counts parse failures towards parsing progress", async () => {
+    installFetch([
+      progressRoutes(
+        progressFixture({
+          phase: "parsing",
+          phase_label: "Analyzing source files…",
+          files_staged: 10,
+          files_parsed: 3,
+          files_parse_failed: 1,
+          symbols_extracted: 8,
+          imports_extracted: 2,
+        }),
+      ),
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+
+    const bar = await screen.findByRole("progressbar", { name: /analyzing source files/i });
+    expect(bar).toHaveAttribute("aria-valuenow", "4");
+    expect(bar).toHaveAttribute("aria-valuemax", "10");
+    expect(
+      screen.getByText(/4 of 10 files analyzed · 8 symbols · 2 imports/i),
+    ).toBeInTheDocument();
+  });
+
+  it("stays indeterminate when no denominator exists", async () => {
+    installFetch([
+      progressRoutes(
+        progressFixture({
+          phase: "discovering",
+          phase_label: "Discovering repository files…",
+          files_discovered: 5,
+        }),
+      ),
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+
+    const bar = await screen.findByRole("progressbar", {
+      name: /discovering repository files/i,
+    });
+    expect(bar).not.toHaveAttribute("aria-valuenow");
+    expect(bar).toHaveAttribute("aria-valuetext", "5 files found so far");
+  });
+
+  it("keeps polling when the progress endpoint is unavailable", async () => {
+    installFetch([
+      (url, init) => {
+        if (url.endsWith("/index") && init?.method === "POST") {
+          return jsonResponse({ run_id: 42, status: "queued" }, 202);
+        }
+        if (url.endsWith("/index")) {
+          return jsonResponse({ run: scanRoute("running", { id: 42 }) });
+        }
+        if (url.endsWith("/api/v1/repos") && !init?.method) {
+          return jsonResponse({
+            repositories: [
+              repositoryFixture({ status: "new", file_count: 0, last_indexed_at: null }),
+            ],
+            total: 1,
+          });
+        }
+        return undefined;
+      },
+    ]);
+
+    render(<RepositoriesView />);
+    await userEvent.click(await screen.findByRole("button", { name: /^scan$/i }));
+
+    expect(await screen.findByText(/scanning/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /cancel scan/i })).toBeEnabled();
+  });
+
+  it("announces a requested cancellation without faking a terminal state", () => {
+    render(
+      <RepositoryCard
+        repository={
+          repositoryFixture({ status: "indexing" }) as unknown as RepositorySummary
+        }
+        run={scanRoute("running", { id: 42 }) as unknown as ScanRun}
+        progress={
+          progressFixture({
+            phase: "publishing",
+            phase_label: "Publishing the updated index…",
+            publication_started: true,
+            cancellation_requested: true,
+          }) as unknown as ScanProgress
+        }
+        canCancel
+        onScan={() => {}}
+        onCancel={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(/cancellation requested/i);
+    expect(screen.getByRole("status")).toHaveTextContent(/published index stays available/i);
+  });
+
+  it("never derives a percentage for phases without a denominator", () => {
+    for (const phase of ["discovering", "classifying", "staging", "resolving_imports", "publishing"]) {
+      const detail = progressDetail(
+        progressFixture({ phase, files_discovered: 12, files_staged: 8 }) as unknown as ScanProgress,
+      );
+      expect(detail.percent).toBeNull();
+    }
   });
 });
 

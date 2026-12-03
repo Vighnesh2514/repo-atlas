@@ -20,7 +20,7 @@ export default function DashboardPage() {
         eyebrow="Workspace overview"
         title="Dashboard"
         description="Understand a codebase you have never seen: structure, dependencies and impact are analyzed locally. AI source transmission is opt-in and consent-gated."
-        actions={<Badge tone="accent">Phase 8.4 · Complete</Badge>}
+        actions={<Badge tone="accent">v1.0</Badge>}
       />
 
       <WorkspaceMetrics />

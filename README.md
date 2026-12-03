@@ -3,11 +3,14 @@
 **Visual Codebase Intelligence** — a local-first tool for understanding unfamiliar codebases.
 
 RepoAtlas indexes a local repository, parses its source with Tree-sitter, and lets you browse
-structure, symbols, imports and resolved dependencies — all on this machine.
+structure, symbols, imports, call graphs, test impact and imported coverage evidence. Repository
+indexing and static analysis run on this machine; source-derived evidence reaches a remote AI
+provider only when a provider is enabled and you explicitly grant per-repository consent.
 
-> **Status: Phase 8.4 — Review reports complete.** Completed grounded AI reviews can now be exported
-> as validated, portable Markdown or versioned JSON without re-running the provider or persisting
-> report data.
+> **Status: v1.0 — portfolio release.** RepoAtlas provides incremental indexing, architecture and
+> impact analysis, function-level call graphs, static test impact, aggregate runtime coverage,
+> read-only Git intelligence, and preview-first grounded AI assistance. Tests and repository scripts
+> are never executed by these workflows.
 
 ---
 
@@ -23,6 +26,14 @@ structure, symbols, imports and resolved dependencies — all on this machine.
 | Settings & About | ✅ Installation, backend, AI, indexing, privacy and limitation status |
 | Source viewer | ✅ Syntax highlighting, line numbers, read-only, parse status |
 | Code Intelligence | ✅ AST symbols, parameters, imports, exports, resolution status |
+| Function Call Graph | ✅ Same-file/cross-file calls, methods, constructors, recursion, call sites and unresolved calls |
+| Function Impact | ✅ Direct/transitive callers, chains, affected files and conservative explanations |
+| Test Discovery | ✅ pytest/unittest and explicit Jest/Vitest/Mocha-style test declarations |
+| Test Impact | ✅ Static test→function mapping, direct/transitive affected tests, uncovered changed functions |
+| Change Risk | ✅ Explainable LOW/MEDIUM/HIGH/INSUFFICIENT_EVIDENCE rules from callers, tests and unresolved calls |
+| Runtime Coverage | ✅ Import coverage.py/Cobertura XML and LCOV; map executed/uncovered lines to functions |
+| Coverage Freshness | ✅ CURRENT, STALE, PARTIALLY_MATCHED and UNKNOWN_REVISION evidence states |
+| Coverage-aware Impact | ✅ Runtime evidence combined with static tests and deterministic risk |
 | Symbol navigation | ✅ Outline, nested methods, repo-wide symbol search, jump-to-line highlight |
 | Dependency resolution | ✅ Relative/package imports, tsconfig aliases, Python modules, explicit statuses |
 | File search | ✅ Case-insensitive search by file name or path |
@@ -142,6 +153,34 @@ transitive dependents, dependency depth, cycles, symbol-name import matches and 
 candidates. Reports label partial counts, mark ambiguous symbol-name matches and warn when a
 repository generation change makes the displayed report stale.
 
+The **Function Graph** workspace lists functions and methods, shows resolved direct callers and
+callees with exact call-site lines, navigates between related functions, opens source at the call
+site, and keeps unresolved dynamic calls visibly separate. Its call-impact panel follows reverse
+resolved call edges to report direct and transitive potential callers and affected files. Static
+call relationships indicate potential impact, not proof of runtime execution. Named/aliased/default
+imports, namespace-qualified calls, `self`/`this` method calls, constructors and recursion are
+resolved where the AST and import bindings make the target unambiguous; dynamic dispatch,
+reflection, callbacks and runtime-generated calls remain unresolved.
+
+The **Test Impact** workspace discovers pytest/unittest functions and explicit
+`describe`/`it`/`test` declarations, maps each test to production functions through resolved call
+edges, and reports direct/transitive potential coverage with supporting chains and call sites. A
+function view shows potentially affected tests and a deterministic risk explanation; the Git view
+compares changed functions with HEAD, prioritizes tests, and lists changed functions with no detected
+tests. Tests are never executed and no result is claimed. Dynamic calls, unresolved imports,
+reflection and runtime-generated tests may hide relationships, so all mappings are labelled static
+potential coverage.
+
+The **Coverage Evidence** workspace imports coverage.py/Cobertura-compatible XML and LCOV reports
+without executing tests. It validates and previews the report, maps report paths only inside the
+registered repository, stores normalized line/file/function evidence, and exposes repository, file
+and function summaries. Runtime line coverage is shown separately from static potential tests.
+Freshness is derived from index generation, matched content hashes and Git revision, so an old report
+is never silently treated as current. Coverage-aware Git impact combines changed functions, static
+tests, runtime coverage and deterministic risk. Aggregate line coverage does not identify which
+individual test executed a function and does not prove assertion quality, branch correctness or
+behavioural correctness.
+
 The **Git Changes** workspace inspects an exact-root Git worktree without modifying it: current
 branch/HEAD, staged and unstaged changes, untracked files, bounded unified diffs and recent local
 commits. Git commands run with a sanitized environment, explicit argument lists, timeouts and output
@@ -242,6 +281,24 @@ All endpoints are under `/api/v1`. Errors use one envelope:
 | GET | `/repos/{id}/graph/nodes/{file_id}` | Node details, incoming/outgoing lists |
 | GET | `/repos/{id}/graph/neighborhood` | Selected node neighborhood (`file_id`, `depth`, `direction`) |
 | GET | `/repos/{id}/impact` | Bounded reverse/transitive impact (`path`, optional `symbol_id`, `depth`) |
+| GET | `/repos/{id}/functions` | Function/method list and search (`q`, `path`, `kind`, `limit`, `offset`) |
+| GET | `/repos/{id}/functions/{symbol_id}` | Function identity, file metadata and call counts |
+| GET | `/repos/{id}/functions/{symbol_id}/graph` | Resolved call neighbourhood + unresolved call sites (`depth`, `direction`, limits, `generation`) |
+| GET | `/repos/{id}/functions/{symbol_id}/impact` | Direct/transitive callers, chains and affected files (`depth`, `max_nodes`, `generation`) |
+| GET | `/repos/{id}/tests` | Discovered tests with search/paging (`q`, `framework`, `limit`, `offset`, `generation`) |
+| GET | `/repos/{id}/tests/{test_id}` | Test details and directly/transitively exercised functions |
+| GET | `/repos/{id}/functions/{symbol_id}/tests` | Potential tests and risk for a function (`depth`, `generation`) |
+| POST | `/repos/{id}/tests/impact` | Multi-function test impact, uncovered functions and risk (`function_ids`, `depth`) |
+| GET | `/repos/{id}/tests/git-impact` | Changed functions → tests, uncovered functions, freshness and risk |
+| POST | `/repos/{id}/coverage/preview` | Validate/preview an XML or LCOV report without importing |
+| POST | `/repos/{id}/coverage/import` | Confirm and import aggregate coverage evidence |
+| GET | `/repos/{id}/coverage` | Imported reports and active report |
+| GET | `/repos/{id}/coverage/summary` | Active/selected report summary and freshness |
+| GET | `/repos/{id}/coverage/files` | Paged matched/unmatched file evidence |
+| GET | `/repos/{id}/coverage/files/{file_id}` | Lines and function coverage for a file |
+| GET | `/repos/{id}/coverage/functions/{symbol_id}` | Runtime coverage + static potential tests |
+| POST | `/repos/{id}/coverage/impact` | Coverage-aware multi-function test impact |
+| GET | `/repos/{id}/coverage/git-impact` | Coverage-aware changed-function impact |
 | GET | `/repos/{id}/change-impact` | Changed symbols, dependency impact, chains, tests and freshness |
 | GET | `/repos/{id}/review/status` | AI review capabilities, consent and configuration status |
 | POST | `/repos/{id}/review/preview` | Exact review payload/evidence preview; no provider call |
@@ -342,12 +399,35 @@ repo-atlas/
 └─ playwright.config.ts    # Chromium, one worker, trace/screenshot on failure
 ```
 
+## Known limitations
+
+- Static analysis cannot resolve dynamic dispatch, reflection, callbacks, monkey-patching or runtime-generated code. Unresolved calls are shown as unresolved, not guessed.
+- Test Impact is static potential coverage. Tests are never executed, and a selected test is not guaranteed to fail or pass.
+- Imported aggregate line coverage does not identify which individual test executed a function. It also does not prove assertion quality, branch correctness or behavioural correctness.
+- Coverage import supports coverage.py/Cobertura-compatible XML and LCOV only. Reports above 5 MB, unsupported formats, external absolute paths and traversal paths are rejected or unmatched.
+- Coverage evidence becomes stale after source changes; freshness is shown explicitly and stale evidence is not silently remapped as current.
+- Git intelligence is read-only and supports exact-root worktrees. Nested/linked worktrees are rejected.
+- AI features are disabled by default. Remote provider use requires backend configuration and explicit per-repository consent. Mock-provider E2E runs do not call external services.
+- Review results and report exports are short-lived. A completed review is restored in the current browser tab, but server-side export expires after one hour or an API restart.
+- Large repositories are bounded by configurable file, graph, traversal and response limits. RepoAtlas is designed for practical local repositories, not arbitrary monorepos of unbounded size.
+
+## Troubleshooting
+
+- **API unavailable:** start the backend with the documented Uvicorn command and confirm `http://127.0.0.1:8000/api/v1/health`.
+- **Port/origin error:** the browser must use the documented loopback origin. Set `REPO_ATLAS_ALLOWED_ORIGINS` only when using a different local frontend port.
+- **Repository import fails:** use an absolute local folder path. Credential files and binary/generated files are excluded by design.
+- **Scan appears stuck:** inspect the Repositories workspace for live progress and cancellation. After a backend restart, interrupted runs are reconciled to failed; re-index to recover.
+- **AI unavailable:** configure a provider in the backend environment, enable AI, then grant per-repository consent. API keys are never displayed in the UI.
+- **Report export expired:** run the review again; review reports are intentionally not persisted as a history.
+- **Coverage unmatched:** confirm the report was generated from the same repository revision and uses repository-relative or in-repository absolute paths. Unmatched files are reported, not read from disk.
+- **Stale results:** re-index or refresh Git changes. Stale coverage, impact and review results are labelled and should not be treated as current.
+
 ## Documentation
 
 - [docs/PRD.md](docs/PRD.md) — requirements, scope, acceptance criteria
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components, data flow, ADRs
 - [docs/DATABASE.md](docs/DATABASE.md) — schema and query patterns
-- [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) — roadmap, setup, phase notes
+- [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) — historical implementation notes and setup
 - [docs/SECURITY.md](docs/SECURITY.md) — threat model and secret handling
 - [docs/PHASE-0-AUDIT.md](docs/PHASE-0-AUDIT.md) — environment audit and risks
 - [docs/PHASE-1-IMPLEMENTATION.md](docs/PHASE-1-IMPLEMENTATION.md) — Phase 1 build record
@@ -367,4 +447,4 @@ repo-atlas/
 
 ## License
 
-Not yet chosen. Add a `LICENSE` file before publishing.
+MIT License. See [LICENSE](LICENSE). Copyright (c) 2026 RepoAtlas contributors.

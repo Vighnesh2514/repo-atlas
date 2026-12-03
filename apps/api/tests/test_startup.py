@@ -48,12 +48,18 @@ def test_startup_records_migrations(client: TestClient, settings: Settings) -> N
     with closing(sqlite3.connect(settings.database_path)) as connection:
         rows = connection.execute("SELECT version, name FROM schema_migrations").fetchall()
 
-    assert rows == [(1, "0001_init"), (2, "0002_repository_explorer"), (3, "0003_code_intelligence")]
+    assert rows == [
+        (1, "0001_init"),
+        (2, "0002_repository_explorer"),
+        (3, "0003_code_intelligence"),
+        (4, "0004_function_calls"),
+        (5, "0005_runtime_coverage"),
+    ]
 
 
 def test_migrations_are_idempotent(settings: Settings) -> None:
     with closing(connect(settings.database_path)) as connection:
-        assert apply_migrations(connection, settings.migrations_dir) == [1, 2, 3]
+        assert apply_migrations(connection, settings.migrations_dir) == [1, 2, 3, 4, 5]
         assert apply_migrations(connection, settings.migrations_dir) == []
 
 
@@ -65,7 +71,7 @@ def test_migration_logging_does_not_collide_with_log_record_attributes(
 
     with caplog.at_level(logging.INFO, logger="app.db.connection"):
         with closing(connect(settings.database_path)) as connection:
-            assert apply_migrations(connection, settings.migrations_dir) == [1, 2, 3]
+            assert apply_migrations(connection, settings.migrations_dir) == [1, 2, 3, 4, 5]
 
     assert any(record.message == "migration_applied" for record in caplog.records)
 

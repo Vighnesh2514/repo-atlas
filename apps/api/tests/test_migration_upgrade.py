@@ -28,7 +28,7 @@ def test_additive_migrations_upgrade_existing_database_in_place(tmp_path: Path) 
         )
         connection.commit()
 
-        assert apply_migrations(connection, MIGRATIONS_DIR) == [2, 3]
+        assert apply_migrations(connection, MIGRATIONS_DIR) == [2, 3, 4, 5]
 
         repo = connection.execute(
             """
@@ -53,7 +53,13 @@ def test_additive_migrations_upgrade_existing_database_in_place(tmp_path: Path) 
             row[0]
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-        assert "directories" in tables
+        assert {
+            "directories",
+            "coverage_reports",
+            "coverage_files",
+            "coverage_lines",
+            "coverage_functions",
+        } <= tables
 
         symbol_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(symbols)")
@@ -63,8 +69,17 @@ def test_additive_migrations_upgrade_existing_database_in_place(tmp_path: Path) 
         edge_columns = {row[1] for row in connection.execute("PRAGMA table_info(edges)")}
         assert {"status", "import_type", "imported_name", "alias", "is_type_only"} <= edge_columns
 
+        indexes = {
+            row[1] for row in connection.execute("PRAGMA index_list(edges)")
+        }
+        assert {
+            "idx_edges_src_symbol",
+            "idx_edges_dst_symbol",
+            "idx_edges_call_dst",
+        } <= indexes
+
         versions = [
             row[0]
             for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")
         ]
-        assert versions == [1, 2, 3]
+        assert versions == [1, 2, 3, 4, 5]

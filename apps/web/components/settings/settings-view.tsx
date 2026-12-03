@@ -78,7 +78,7 @@ export function SettingsView() {
               configured in the backend environment; this page never displays secret values.
             </p>
           </div>
-          <Badge tone="accent">Phase 8.4 · Complete</Badge>
+          <Badge tone="accent">v1.0</Badge>
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -306,12 +306,21 @@ export function SettingsView() {
         <Panel className="p-4">
           <h2 className="text-sm font-medium text-ink">Current limitations</h2>
           <ul className="mt-3 list-disc space-y-1.5 pl-4 text-[11px] leading-5 text-ink-muted">
-            <li>AST-backed intelligence currently supports Python, JavaScript, TypeScript and TSX.</li>
+            <li>AST-backed intelligence supports Python, JavaScript, TypeScript and TSX.</li>
             <li>Git intelligence supports exact-root worktrees; nested and linked worktrees are rejected.</li>
-            <li>Dependency impact follows resolved static imports, not runtime calls.</li>
-            <li>AI is disabled by default and requires backend environment configuration plus consent.</li>
-            <li>Review reports are short-lived in-memory exports; no report history is persisted.</li>
-            <li>Tests are never executed by review or impact analysis.</li>
+            <li>
+              Function call graphs and test impact are static evidence. Dynamic dispatch, reflection,
+              callbacks and unresolved imports may be missing.
+            </li>
+            <li>
+              Tests are never executed. Static test impact is potential coverage; imported aggregate
+              coverage does not identify which individual test executed a function.
+            </li>
+            <li>AI is disabled by default and requires backend configuration plus per-repository consent.</li>
+            <li>
+              Review reports are short-lived in-memory exports. A completed review is restored in the
+              current browser tab, but server-side export expires after one hour or an API restart.
+            </li>
           </ul>
         </Panel>
       </div>

@@ -138,8 +138,8 @@ export function ApiStatusCard() {
               </DetailRow>
             </dl>
             <p className="border-t border-line pt-3 text-[11px] leading-relaxed text-ink-faint">
-              Repository indexing and analysis stay local. AI source evidence leaves this machine only
-              when a provider is enabled and you explicitly grant consent.
+              Repository indexing and static analysis stay local. AI source evidence leaves this
+              machine only when a provider is enabled and you explicitly grant consent.
             </p>
           </div>
         ) : null}

@@ -323,9 +323,27 @@ def _validate_staged_inputs(
         ).fetchone()[0]
         if int(edges) > 0:
             raise PublicationError(
-                "Staged import edges were written without path references and cannot be published."
+                "Staged edges were written without path references and cannot be published."
             )
         return
+
+    calls = connection.execute(
+        "SELECT COUNT(*) FROM staged.edges WHERE repo_id = ? AND kind = 'calls'",
+        (repo_id,),
+    ).fetchone()[0]
+    if int(calls) > 0:
+        if not _has_table(connection, "staged_call_reference"):
+            raise PublicationError("Staged call edges are missing symbol references.")
+        missing = connection.execute(
+            """
+            SELECT COUNT(*) FROM staged.edges e
+            LEFT JOIN staged.staged_call_reference r ON r.edge_id = e.id
+            WHERE e.repo_id = ? AND e.kind = 'calls' AND r.edge_id IS NULL
+            """,
+            (repo_id,),
+        ).fetchone()[0]
+        if int(missing) > 0:
+            raise PublicationError("Staged call edges are missing symbol references.")
 
     rows = connection.execute(
         """
@@ -380,7 +398,9 @@ def _apply(
     _map_symbols(connection, repo_id)
     _link_symbol_parents(connection)
     _delete_reresolved_edges(connection, repo_id)
+    _delete_staged_call_edges(connection, repo_id)
     _insert_edges(connection, repo_id)
+    _insert_call_edges(connection, repo_id)
     _replace_directories(connection, repo_id)
 
     aggregate = _recompute_aggregates(connection, repo_id)
@@ -641,11 +661,12 @@ def _link_symbol_parents(connection: sqlite3.Connection) -> None:
 
 
 def _delete_reresolved_edges(connection: sqlite3.Connection, repo_id: int) -> None:
-    """Drop outgoing edges of every file whose imports were staged again.
+    """Drop outgoing import edges of every file whose imports were staged again.
 
     This covers modified files and unchanged importers re-resolved because the
     file set changed. Without it an unchanged importer would end up with both
-    its old edges and its new ones.
+    its old edges and its new ones. Call edges are handled separately so a
+    call-only refresh does not delete import declarations.
     """
     if not _has_table(connection, "staged_edge_reference"):
         return
@@ -653,10 +674,40 @@ def _delete_reresolved_edges(connection: sqlite3.Connection, repo_id: int) -> No
         """
         DELETE FROM edges
         WHERE repo_id = ?
+          AND kind IN ('imports', 're_exports')
           AND src_file_id IN (
               SELECT f.id FROM files f
               WHERE f.repo_id = ?
-                AND f.rel_path IN (SELECT src_path FROM staged.staged_edge_reference)
+                AND f.rel_path IN (
+                    SELECT DISTINCT r.src_path
+                    FROM staged.edges e
+                    JOIN staged.staged_edge_reference r ON r.edge_id = e.id
+                    WHERE e.kind IN ('imports', 're_exports')
+                )
+          )
+        """,
+        (repo_id, repo_id),
+    )
+
+
+def _delete_staged_call_edges(connection: sqlite3.Connection, repo_id: int) -> None:
+    """Drop call edges for every source file whose call sites were staged."""
+    if not _has_table(connection, "staged_edge_reference"):
+        return
+    connection.execute(
+        """
+        DELETE FROM edges
+        WHERE repo_id = ?
+          AND kind = 'calls'
+          AND src_file_id IN (
+              SELECT f.id FROM files f
+              WHERE f.repo_id = ?
+                AND f.rel_path IN (
+                    SELECT DISTINCT r.src_path
+                    FROM staged.edges e
+                    JOIN staged.staged_edge_reference r ON r.edge_id = e.id
+                    WHERE e.kind = 'calls'
+                )
           )
         """,
         (repo_id, repo_id),
@@ -680,7 +731,56 @@ def _insert_edges(connection: sqlite3.Connection, repo_id: int) -> None:
         JOIN staged.staged_edge_reference r ON r.edge_id = e.id
         JOIN files src ON src.repo_id = ? AND src.rel_path = r.src_path
         LEFT JOIN files dst ON dst.repo_id = ? AND dst.rel_path = r.target_path
-        WHERE e.repo_id = ?
+        WHERE e.repo_id = ? AND e.kind <> 'calls'
+        """,
+        (repo_id, repo_id, repo_id, repo_id),
+    )
+
+
+def _insert_call_edges(connection: sqlite3.Connection, repo_id: int) -> None:
+    """Publish call edges, mapping caller/callee symbols by path and span.
+
+    The destination is degraded to unresolved when its symbol row is absent, so
+    a stale staging reference can never become a dangling resolved edge.
+    """
+    if not _has_table(connection, "staged_call_reference") or not _has_table(
+        connection, "staged_edge_reference"
+    ):
+        return
+    connection.execute(
+        """
+        INSERT INTO edges (
+            repo_id, src_file_id, src_symbol_id, dst_file_id, dst_symbol_id,
+            kind, target_specifier, target_kind, confidence, resolution, reason,
+            line, col, status, import_type, imported_name, alias, is_type_only
+        )
+        SELECT ?, src.id, ss.id,
+               CASE WHEN ds.id IS NOT NULL THEN dst.id ELSE NULL END,
+               ds.id, 'calls', e.target_specifier,
+               CASE
+                   WHEN e.status = 'resolved' AND ds.id IS NULL THEN 'unresolved'
+                   ELSE e.target_kind
+               END,
+               e.confidence, e.resolution, e.reason, e.line, e.col,
+               CASE
+                   WHEN e.status = 'resolved' AND ds.id IS NULL THEN 'unresolved'
+                   ELSE e.status
+               END,
+               e.import_type, e.imported_name, e.alias, e.is_type_only
+        FROM staged.edges e
+        JOIN staged.staged_edge_reference r ON r.edge_id = e.id
+        JOIN staged.staged_call_reference cr ON cr.edge_id = e.id
+        JOIN files src ON src.repo_id = ? AND src.rel_path = r.src_path
+        LEFT JOIN symbols ss
+          ON ss.file_id = src.id
+         AND ss.qualname = cr.src_symbol_qualname
+         AND ss.start_line = cr.src_symbol_start_line
+        LEFT JOIN files dst ON dst.repo_id = ? AND dst.rel_path = r.target_path
+        LEFT JOIN symbols ds
+          ON ds.file_id = dst.id
+         AND ds.qualname = cr.dst_symbol_qualname
+         AND ds.start_line = cr.dst_symbol_start_line
+        WHERE e.repo_id = ? AND e.kind = 'calls'
         """,
         (repo_id, repo_id, repo_id, repo_id),
     )
@@ -744,7 +844,8 @@ def _recompute_aggregates(connection: sqlite3.Connection, repo_id: int) -> dict[
             (SELECT COUNT(*) FROM edges
              WHERE repo_id = ? AND kind IN ('imports', 're_exports')) AS imports,
             (SELECT COUNT(DISTINCT dst_file_id) FROM edges
-             WHERE repo_id = ? AND status = 'resolved' AND dst_file_id IS NOT NULL) AS dependencies
+             WHERE repo_id = ? AND kind IN ('imports', 're_exports')
+               AND status = 'resolved' AND dst_file_id IS NOT NULL) AS dependencies
         """,
         (repo_id, repo_id, repo_id),
     ).fetchone()
