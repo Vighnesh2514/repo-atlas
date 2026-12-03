@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -33,9 +33,20 @@ function assertInsideRoot(root: string, candidate: string, name: string): void {
   }
 }
 
-const root = path.resolve(required("E2E_ROOT"));
-const dataDir = path.resolve(required("REPO_ATLAS_DATA_DIR"));
-const reposDir = path.resolve(required("E2E_REPOS_DIR"));
+function canonicalPath(value: string): string {
+  const resolved = path.resolve(value);
+  if (!existsSync(resolved)) {
+    return resolved;
+  }
+  // Node can inherit an 8.3 short path (for example RUNNER~1) while Python's
+  // Path.resolve() and Git report the long canonical path. Normalize once so
+  // comparisons between fixture paths, the API and Git agree on every runner.
+  return realpathSync.native(resolved);
+}
+
+const root = canonicalPath(required("E2E_ROOT"));
+const dataDir = canonicalPath(required("REPO_ATLAS_DATA_DIR"));
+const reposDir = canonicalPath(required("E2E_REPOS_DIR"));
 const python = required("E2E_PYTHON");
 const webPort = requiredPort("E2E_WEB_PORT");
 const apiPort = requiredPort("E2E_API_PORT");
