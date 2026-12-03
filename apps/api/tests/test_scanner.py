@@ -141,7 +141,10 @@ def test_symlinked_directories_are_not_followed(tmp_path: Path) -> None:
     _, files, stats = collect(root)
 
     assert "secret.ts" not in file_names(files)
-    assert stats.skipped_directories >= 1
+    # A Windows junction can be reported as a directory on one filesystem and
+    # as a link entry on another. The security guarantee is that it is skipped,
+    # not which counter classifies it.
+    assert stats.skipped_directories + stats.skipped_files >= 1
 
 
 def test_scanner_does_not_read_large_file_contents(tmp_path: Path, monkeypatch) -> None:

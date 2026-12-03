@@ -64,3 +64,7 @@ playwright-report/
 blob-report/
 playwright/.cache/
 pytest-b2-verify-*/
+
+# Coverage report fixtures are source fixtures, not generated coverage output.
+!apps/api/tests/fixtures/coverage/
+!apps/api/tests/fixtures/coverage/**
